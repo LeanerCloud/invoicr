@@ -19,7 +19,7 @@
     "invoicr-gui": "dist/commands/gui.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/chmod-bins.mjs",
     "postinstall": "node scripts/postinstall.js || true",
     "invoice": "node dist/invoice.js",
     "new-client": "node dist/create-client.js",
