@@ -2,10 +2,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { Provider, Client, Translations, InvoiceContext, ResolvedLineItem, EInvoiceFormat, CountryCode } from '../types.js';
-import { formatDate, getServiceDescription, calculateDueDate } from '../utils.js';
+import { Provider, Client, InvoiceContext, EInvoiceFormat, CountryCode } from '../types.js';
 import { validateProvider, validateClient } from '../schemas/index.js';
-import { resolveBankDetails } from '../lib/bank-utils.js';
+import { loadHistoryStrict, type InvoiceHistoryEntry } from '../lib/history-manager.js';
+import { buildHistoricalInvoiceContext } from '../lib/invoice-builder.js';
+import { loadTranslations } from '../api/helpers/translations.js';
 import {
   canGenerateEInvoice,
   getDefaultFormat,
@@ -154,26 +155,19 @@ if (!formatInfo) {
 
 // Load translations
 const lang = client.language || 'de';
-const translationsPath = path.join(__dirname, '..', 'translations', `${lang}.json`);
-const translations: Translations = JSON.parse(fs.readFileSync(translationsPath, 'utf8'));
+const translations = loadTranslations(lang);
 
 // Get the most recent invoice from history
-const historyPath = path.join(path.dirname(clientPath), 'history.json');
-let lastInvoice: {
-  invoiceNumber: string;
-  date: string;
-  month: string;
-  quantity: number;
-  rate: number;
-  totalAmount: number;
-  currency: string;
-} | undefined;
-
-if (fs.existsSync(historyPath)) {
-  const history = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
-  if (history.invoices && history.invoices.length > 0) {
+const clientDir = path.dirname(clientPath);
+let lastInvoice: InvoiceHistoryEntry | undefined;
+try {
+  const history = loadHistoryStrict(clientDir);
+  if (history.invoices.length > 0) {
     lastInvoice = history.invoices[history.invoices.length - 1];
   }
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
 }
 
 if (!lastInvoice) {
@@ -181,77 +175,14 @@ if (!lastInvoice) {
   process.exit(1);
 }
 
-// Build context from last invoice
-const billingType = client.service.billingType || 'daily';
-const currency = (lastInvoice.currency || client.service.currency || 'EUR') as 'EUR' | 'USD';
-const rate = lastInvoice.rate || client.service.rate || 0;
-const taxRate = client.taxRate || 0;
-
-// Build line items
-let lineItems: ResolvedLineItem[];
-if (client.lineItems && client.lineItems.length > 0) {
-  lineItems = client.lineItems.map(item => ({
-    description: getServiceDescription(item.description, lang),
-    quantity: item.quantity,
-    rate: item.rate,
-    billingType: item.billingType,
-    total: item.billingType === 'fixed' ? item.quantity : item.quantity * item.rate
-  }));
-} else {
-  const itemTotal = billingType === 'fixed' ? lastInvoice.quantity : lastInvoice.quantity * rate;
-  lineItems = [{
-    description: getServiceDescription(client.service.description, lang),
-    quantity: lastInvoice.quantity,
-    rate,
-    billingType,
-    total: itemTotal
-  }];
+// Rebuild context strictly from persisted monetary history data
+let ctx: InvoiceContext;
+try {
+  ctx = buildHistoricalInvoiceContext(provider, client, translations, lastInvoice);
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
 }
-
-const subtotal = lineItems.reduce((sum, item) => sum + item.total, 0);
-const taxAmount = subtotal * taxRate;
-
-// Parse dates
-const invoiceDateObj = new Date(lastInvoice.date);
-const invoiceDate = formatDate(invoiceDateObj, lang, client.dateFormat);
-
-let dueDate: string | undefined;
-if (client.paymentTermsDays && client.paymentTermsDays > 0) {
-  const dueDateObj = calculateDueDate(invoiceDateObj, client.paymentTermsDays);
-  dueDate = formatDate(dueDateObj, lang, client.dateFormat);
-}
-
-// Build service description
-const baseDescription = getServiceDescription(client.service.description, lang);
-const serviceDescription = `${baseDescription}, ${lastInvoice.month}`;
-
-// Get bank details
-const bankDetails = resolveBankDetails(client, provider)!;
-
-// Build context
-const ctx: InvoiceContext = {
-  provider,
-  client,
-  translations,
-  invoiceNumber: lastInvoice.invoiceNumber,
-  invoiceDate,
-  dueDate,
-  servicePeriod: lastInvoice.month,
-  monthName: lastInvoice.month,
-  totalAmount: lastInvoice.totalAmount,
-  quantity: lastInvoice.quantity,
-  rate,
-  billingType,
-  currency,
-  lang,
-  serviceDescription,
-  emailServiceDescription: serviceDescription,
-  bankDetails,
-  lineItems,
-  subtotal,
-  taxAmount,
-  taxRate
-};
 
 // Validate
 console.log(`\nValidating for ${formatInfo.format.toUpperCase()} (${formatInfo.description})...`);

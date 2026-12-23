@@ -9,9 +9,11 @@ import {
   loadProvider,
   getClientInfo,
   buildInvoiceContext,
-  loadHistory,
-  parseMonthArg,
-  getDefaultBillingMonth
+  buildHistoricalInvoiceContext,
+  HistoricalInvoiceDataError,
+  loadHistoryStrict,
+  getDefaultBillingMonth,
+  type InvoiceContext
 } from '../../lib/index.js';
 import {
   getAvailableFormats,
@@ -156,7 +158,13 @@ export function generateEInvoiceDoc(ctx: ServerContext) {
     }
 
     // Find invoice in history
-    const history = loadHistory(clientInfo.directory);
+    let history;
+    try {
+      history = loadHistoryStrict(clientInfo.directory);
+    } catch (err) {
+      res.error(err instanceof Error ? err.message : 'Invalid history.json', 400);
+      return;
+    }
     const invoice = history.invoices.find(i => i.invoiceNumber === invoiceNumber);
 
     if (!invoice) {
@@ -171,30 +179,18 @@ export function generateEInvoiceDoc(ctx: ServerContext) {
       return;
     }
 
-    // Build context from history
+    // Rebuild context strictly from persisted monetary history data
     const translations = loadTranslations(clientInfo.client.language);
-
-    // Parse month string like "November 2024" to "11-2024" format
-    const monthParts = invoice.month.split(' ');
-    const monthNames: Record<string, string> = {
-      'January': '1', 'February': '2', 'March': '3', 'April': '4',
-      'May': '5', 'June': '6', 'July': '7', 'August': '8',
-      'September': '9', 'October': '10', 'November': '11', 'December': '12'
-    };
-    const monthNum = monthNames[monthParts[0]] || '1';
-    const billingMonth = parseMonthArg(`${monthNum}-${monthParts[1]}`);
-
-    const context = buildInvoiceContext(provider, clientInfo.client, translations, {
-      quantity: invoice.quantity,
-      billingMonth
-    });
-
-    // Override with historical values (may have been billed in a different
-    // currency than the client's current config, e.g. after conversion)
-    context.invoiceNumber = invoice.invoiceNumber;
-    context.invoiceDate = invoice.date;
-    context.totalAmount = invoice.totalAmount;
-    context.currency = (invoice.currency as 'EUR' | 'USD') || context.currency;
+    let context: InvoiceContext;
+    try {
+      context = buildHistoricalInvoiceContext(provider, clientInfo.client, translations, invoice);
+    } catch (err) {
+      if (err instanceof HistoricalInvoiceDataError) {
+        res.error(err.message, 400);
+        return;
+      }
+      throw err;
+    }
 
     // Generate e-invoice
     const eInvoiceResult = await generateEInvoice(
