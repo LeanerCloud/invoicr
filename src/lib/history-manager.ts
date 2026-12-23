@@ -4,6 +4,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import type { ConversionDetails, ResolvedLineItem } from '../types.js';
 
 export interface InvoiceHistoryEntry {
   invoiceNumber: string;
@@ -14,6 +15,12 @@ export interface InvoiceHistoryEntry {
   totalAmount: number;
   currency: string;
   pdfPath?: string;
+  billingType?: 'hourly' | 'daily' | 'fixed';
+  lineItems?: ResolvedLineItem[];
+  subtotal?: number;
+  taxRate?: number;
+  taxAmount?: number;
+  conversion?: ConversionDetails;
 }
 
 export interface InvoiceHistory {
@@ -31,18 +38,54 @@ export function getHistoryPath(clientDir: string): string {
  * Load invoice history for a client
  */
 export function loadHistory(clientDir: string): InvoiceHistory {
+  try {
+    return loadHistoryStrict(clientDir);
+  } catch {
+    return { invoices: [] };
+  }
+}
+
+/**
+ * Load invoice history for a client, throwing on unreadable, corrupt, or malformed files.
+ */
+export function loadHistoryStrict(clientDir: string): InvoiceHistory {
   const historyPath = getHistoryPath(clientDir);
 
   if (!fs.existsSync(historyPath)) {
     return { invoices: [] };
   }
 
+  const raw = fs.readFileSync(historyPath, 'utf8');
+  let data: unknown;
   try {
-    const data = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
-    return { invoices: data.invoices || [] };
-  } catch {
-    return { invoices: [] };
+    data = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `Invalid history.json in ${clientDir}: ${err instanceof Error ? err.message : String(err)}`
+    );
   }
+
+  if (
+    data === null ||
+    typeof data !== 'object' ||
+    Array.isArray(data) ||
+    !Array.isArray((data as { invoices?: unknown }).invoices)
+  ) {
+    throw new Error(`Invalid history.json in ${clientDir}: expected an object with an invoices array`);
+  }
+
+  const invoices = (data as { invoices: unknown[] }).invoices;
+  for (let i = 0; i < invoices.length; i++) {
+    const entry = invoices[i];
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`Invalid history.json in ${clientDir}: entry ${i} must be an object`);
+    }
+    if (typeof (entry as { invoiceNumber?: unknown }).invoiceNumber !== 'string') {
+      throw new Error(`Invalid history.json in ${clientDir}: entry ${i} missing string invoiceNumber`);
+    }
+  }
+
+  return { invoices: invoices as InvoiceHistoryEntry[] };
 }
 
 /**
@@ -221,15 +264,13 @@ function filenameHasInvoiceNumber(file: string, invoiceNumber: string, ext: stri
 }
 
 /**
- * Find the history entry that produced a given PDF. Matches by exact recorded
- * `pdfPath` first, then falls back to the invoice number bounded by underscores
- * in the filename (so "SM-1" does not match an "SM-15" file).
+ * Match a PDF path against loaded history entries by exact `pdfPath` first,
+ * then by underscore-bounded invoice number in the filename.
  */
-export function findHistoryEntryByPdf(
-  clientDir: string,
+export function matchHistoryEntryByPdf(
+  invoices: InvoiceHistoryEntry[],
   pdfPath: string
 ): InvoiceHistoryEntry | null {
-  const invoices = loadHistory(clientDir).invoices;
   const exact = invoices.find(inv => inv.pdfPath === pdfPath);
   if (exact) return exact;
 
@@ -237,4 +278,14 @@ export function findHistoryEntryByPdf(
   return (
     invoices.find(inv => filenameHasInvoiceNumber(fileName, inv.invoiceNumber, path.extname(fileName))) || null
   );
+}
+
+/**
+ * Load history and delegate PDF matching to `matchHistoryEntryByPdf`.
+ */
+export function findHistoryEntryByPdf(
+  clientDir: string,
+  pdfPath: string
+): InvoiceHistoryEntry | null {
+  return matchHistoryEntryByPdf(loadHistory(clientDir).invoices, pdfPath);
 }

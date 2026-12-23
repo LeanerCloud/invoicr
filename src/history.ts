@@ -1,21 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { InvoiceHistoryEntry } from './lib/history-manager.js';
 
-export interface InvoiceRecord {
-  invoiceNumber: string;
-  date: string;
-  month: string;
-  quantity: number;
-  rate: number;
-  totalAmount: number;
-  currency: string;
+export interface InvoiceRecord extends InvoiceHistoryEntry {
   pdfPath: string;
-  lineItems?: Array<{
-    description: string;
-    quantity: number;
-    rate: number;
-    billingType: string;
-  }>;
 }
 
 export interface InvoiceHistory {

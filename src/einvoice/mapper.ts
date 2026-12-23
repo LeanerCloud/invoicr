@@ -1,5 +1,5 @@
 import type { InvoiceContext, EInvoiceFormat, CountryCode, ResolvedLineItem } from '../types.js';
-import { sanitizeFilenamePart } from '../utils.js';
+import { sanitizeFilenamePart, parseCalendarDate, formatLocalISODate } from '../utils.js';
 
 /**
  * E-Invoice data structure based on EN16931 Business Terms
@@ -95,52 +95,23 @@ export function getVATCategoryCode(taxRate: number): string {
 /**
  * Parse localized date string to ISO format (YYYY-MM-DD)
  */
-export function formatDateToISO(dateStr: string, lang: 'de' | 'en'): string {
-  // Handle German format: DD.MM.YYYY
-  if (lang === 'de') {
-    const parts = dateStr.split('.');
-    if (parts.length === 3) {
-      const [day, month, year] = parts;
-      return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    }
+export function formatDateToISO(dateStr: string, _lang: 'de' | 'en'): string {
+  const parsed = parseCalendarDate(dateStr);
+  if (parsed) {
+    return formatLocalISODate(parsed);
   }
 
-  // Handle English formats: "D MMM YYYY" (e.g., "15 Dec 2024") or
-  // "MMMM D, YYYY" (e.g., "July 1, 2026") -- locate the month by name
-  // rather than assuming a fixed token order, so either format parses.
-  if (lang === 'en') {
-    const months: Record<string, string> = {
-      'Jan': '01', 'January': '01',
-      'Feb': '02', 'February': '02',
-      'Mar': '03', 'March': '03',
-      'Apr': '04', 'April': '04',
-      'May': '05',
-      'Jun': '06', 'June': '06',
-      'Jul': '07', 'July': '07',
-      'Aug': '08', 'August': '08',
-      'Sep': '09', 'September': '09',
-      'Oct': '10', 'October': '10',
-      'Nov': '11', 'November': '11',
-      'Dec': '12', 'December': '12'
-    };
-    const tokens = dateStr.replace(',', '').split(' ').filter(Boolean);
-    const monthToken = tokens.find(t => months[t]);
-    if (tokens.length === 3 && monthToken) {
-      const month = months[monthToken];
-      const others = tokens.filter(t => t !== monthToken);
-      const year = others.find(t => /^\d{4}$/.test(t)) || others[1];
-      const day = others.find(t => t !== year) || others[0];
-      return `${year}-${month}-${day.padStart(2, '0')}`;
-    }
+  // Avoid JS Date rollover on invalid ISO/German/English calendar dates
+  const trimmed = dateStr.trim();
+  if (/^(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2}(?:,\s*|\s+)\d{4})$/.test(trimmed)) {
+    return dateStr;
   }
 
-  // Fallback: try to parse as Date object
   const date = new Date(dateStr);
   if (!isNaN(date.getTime())) {
     return date.toISOString().split('T')[0];
   }
 
-  // Last resort: return as-is (may fail validation)
   return dateStr;
 }
 

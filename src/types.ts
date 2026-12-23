@@ -279,6 +279,12 @@ export interface ResolvedLineItem {
   total: number;
 }
 
+export interface ConversionDetails {
+  rate: number;
+  date: string;
+  note?: string;
+}
+
 export interface InvoiceContext {
   provider: Provider;
   client: Client;
@@ -308,4 +314,5 @@ export interface InvoiceContext {
   // Currency conversion disclosure, set when a conversion was applied and
   // service.includeConversion requested the disclosure line
   conversionNote?: string;
+  conversion?: ConversionDetails;
 }

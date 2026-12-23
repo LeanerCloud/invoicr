@@ -5,6 +5,8 @@ import * as os from 'os';
 import {
   getHistoryPath,
   loadHistory,
+  loadHistoryStrict,
+  matchHistoryEntryByPdf,
   saveHistory,
   addHistoryEntry,
   getLastInvoice,
@@ -246,6 +248,48 @@ describe('history-manager', () => {
 
       expect(getInvoiceCount(tempDir)).toBe(0);
       expect(hasHistory(tempDir)).toBe(true); // File still exists but empty
+    });
+  });
+
+  describe('loadHistoryStrict', () => {
+    it('returns empty invoices when file does not exist', () => {
+      expect(loadHistoryStrict(tempDir)).toEqual({ invoices: [] });
+    });
+
+    it('loads valid history entries', () => {
+      fs.writeFileSync(path.join(tempDir, 'history.json'), JSON.stringify({ invoices: [sampleEntry] }));
+      expect(loadHistoryStrict(tempDir).invoices).toEqual([sampleEntry]);
+    });
+
+    it.each([
+      'invalid json',
+      'null',
+      '[]',
+      '{}',
+      '{"invoices":"nope"}',
+      '{"invoices":[null]}',
+      '{"invoices":["x"]}',
+      '{"invoices":[{}]}'
+    ])('throws on corrupt or malformed content %s', raw => {
+      fs.writeFileSync(path.join(tempDir, 'history.json'), raw);
+      expect(() => loadHistoryStrict(tempDir)).toThrow(/Invalid history\.json/);
+    });
+
+    it('throws when history.json is unreadable', () => {
+      fs.mkdirSync(path.join(tempDir, 'history.json'));
+      expect(() => loadHistoryStrict(tempDir)).toThrow();
+    });
+  });
+
+  describe('matchHistoryEntryByPdf', () => {
+    it('prefers exact pdfPath match over earlier filename match and avoids prefix collision', () => {
+      const prefix = { ...sampleEntry, invoiceNumber: 'SM-1', pdfPath: '/a/Invoice_SM-1_Jan.pdf' };
+      const byFilename = { ...sampleEntry, invoiceNumber: 'SM-15', pdfPath: '/other/Invoice_SM-15_Feb.pdf' };
+      const byExact = { ...sampleEntry, invoiceNumber: 'SM-15', pdfPath: '/a/Invoice_SM-15_Feb.pdf' };
+
+      expect(matchHistoryEntryByPdf([byFilename, byExact], '/a/Invoice_SM-15_Feb.pdf')).toBe(byExact);
+      expect(matchHistoryEntryByPdf([prefix, byFilename], '/third/Invoice_SM-15_Feb.pdf')).toBe(byFilename);
+      expect(matchHistoryEntryByPdf([prefix], '/third/Invoice_SM-15_Feb.pdf')).toBeNull();
     });
   });
 });

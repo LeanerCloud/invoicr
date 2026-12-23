@@ -6,7 +6,9 @@ import {
   getServiceDescription,
   getTranslatedCountry,
   calculateDueDate,
-  formatDueDate
+  formatDueDate,
+  parseCalendarDate,
+  formatLocalISODate
 } from '../src/utils.js';
 
 describe('formatDate', () => {
@@ -142,5 +144,54 @@ describe('formatDueDate', () => {
     expect(formatDueDate(date, 'de')).toBe('15.11.2025');
     expect(formatDueDate(date, 'en')).toBe('15 Nov 2025');
     expect(formatDueDate(date, 'en', 'long')).toBe('November 15, 2025');
+  });
+});
+
+describe('formatLocalISODate', () => {
+  it('formats local date components as YYYY-MM-DD', () => {
+    expect(formatLocalISODate(new Date(2025, 0, 5))).toBe('2025-01-05');
+    expect(formatLocalISODate(new Date(2024, 11, 31))).toBe('2024-12-31');
+  });
+});
+
+describe('parseCalendarDate', () => {
+  it.each([
+    ['2025-11-15', '2025-11-15'],
+    ['15.11.2025', '2025-11-15'],
+    ['15 Nov 2025', '2025-11-15'],
+    ['15 Sep 2025', '2025-09-15'],
+    ['15 Sept 2025', '2025-09-15'],
+    ['November 15, 2025', '2025-11-15'],
+    ['July 1,2026', '2026-07-01'],
+    ['July 1 2026', '2026-07-01'],
+    [' 2024-02-29 ', '2024-02-29']
+  ])('parses valid date %s to %s', (input, expected) => {
+    const parsed = parseCalendarDate(input);
+    expect(parsed).not.toBeNull();
+    expect(formatLocalISODate(parsed!)).toBe(expected);
+  });
+
+  it('round-trips all 12 months formatted by formatDate in en short, en long, and de', () => {
+    for (let month = 0; month < 12; month++) {
+      const source = new Date(2025, month, 15);
+      const expected = formatLocalISODate(source);
+      for (const [lang, style] of [['en', 'short'], ['en', 'long'], ['de', 'short']] as const) {
+        const parsed = parseCalendarDate(formatDate(source, lang, style));
+        expect(parsed).not.toBeNull();
+        expect(formatLocalISODate(parsed!)).toBe(expected);
+      }
+    }
+  });
+
+  it.each([
+    '2024-02-31',
+    '2023-02-29',
+    '31.04.2024',
+    'Feb 30, 2024',
+    '15 Foo 2024',
+    'not-a-date',
+    ''
+  ])('rejects invalid or rollover date %s', input => {
+    expect(parseCalendarDate(input)).toBeNull();
   });
 });

@@ -67,6 +67,7 @@ export {
 export {
   getHistoryPath,
   loadHistory,
+  loadHistoryStrict,
   saveHistory,
   addHistoryEntry,
   getLastInvoice,
@@ -79,6 +80,7 @@ export {
   deleteInvoice,
   clearHistory,
   findInvoiceAttachments,
+  matchHistoryEntryByPdf,
   findHistoryEntryByPdf,
   type InvoiceHistoryEntry,
   type InvoiceHistory,
@@ -100,6 +102,7 @@ export type {
   Translations,
   InvoiceContext,
   ResolvedLineItem,
+  ConversionDetails,
   CountryCode,
   EInvoiceFormat,
   EInvoiceConfig
@@ -109,7 +112,9 @@ export {
   formatDate,
   formatCurrency,
   getServiceDescription,
-  calculateDueDate
+  calculateDueDate,
+  parseCalendarDate,
+  formatLocalISODate
 } from '../utils.js';
 
 // Template Generation
