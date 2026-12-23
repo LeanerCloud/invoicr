@@ -2,10 +2,48 @@
  * Invoice Builder
  * Builds invoice context and calculates totals
  */
-import { Provider, Client, Translations, InvoiceContext, ResolvedLineItem } from '../types.js';
-import { formatDate, getServiceDescription, calculateDueDate } from '../utils.js';
+import { z } from 'zod/v4';
+import { Provider, Client, Translations, InvoiceContext, ResolvedLineItem, ConversionDetails } from '../types.js';
+import { formatDate, getServiceDescription, calculateDueDate, parseCalendarDate, formatLocalISODate } from '../utils.js';
 import { resolveBankDetails } from './bank-utils.js';
 import { getExchangeRate, formatConversionNote } from './exchange-rate.js';
+import type { InvoiceHistoryEntry } from './history-manager.js';
+
+const AMOUNT_TOLERANCE = 0.01 + 1e-9;
+const billingTypeSchema = z.enum(['hourly', 'daily', 'fixed']);
+const calendarDateSchema = z.string().refine(v => parseCalendarDate(v) !== null, 'must be a valid calendar date');
+const historyEntrySchema = z.object({
+  invoiceNumber: z.string().trim().min(1),
+  date: calendarDateSchema,
+  month: z.string().trim().min(1),
+  quantity: z.number().finite(),
+  rate: z.number().finite(),
+  totalAmount: z.number().finite(),
+  currency: z.enum(['EUR', 'USD']),
+  billingType: billingTypeSchema.optional(),
+  lineItems: z.array(z.object({
+    description: z.string(),
+    quantity: z.number().finite(),
+    rate: z.number().finite(),
+    billingType: billingTypeSchema,
+    total: z.number().finite()
+  })).min(1),
+  subtotal: z.number().finite(),
+  taxRate: z.number().finite().min(0).max(1),
+  taxAmount: z.number().finite(),
+  conversion: z.object({
+    rate: z.number().finite().positive(),
+    date: calendarDateSchema,
+    note: z.string().optional()
+  }).optional()
+});
+
+export class HistoricalInvoiceDataError extends Error {
+  constructor(invoiceNumber: string, issues: string[]) {
+    super(`Cannot reconstruct invoice ${invoiceNumber || '(unknown)'} from history: ${issues.join('; ')}`);
+    this.name = 'HistoricalInvoiceDataError';
+  }
+}
 
 export interface BuildInvoiceOptions {
   quantity: number;
@@ -207,6 +245,7 @@ export async function applyCurrencyConversion(ctx: InvoiceContext): Promise<Invo
   const conversionNote = service.includeConversion
     ? formatConversionNote(ctx.subtotal, ctx.currency, targetCurrency, rate, date, ctx.lang)
     : undefined;
+  const conversion: ConversionDetails = conversionNote ? { rate, date, note: conversionNote } : { rate, date };
 
   return {
     ...ctx,
@@ -216,7 +255,144 @@ export async function applyCurrencyConversion(ctx: InvoiceContext): Promise<Invo
     taxAmount: totals.taxAmount,
     totalAmount: totals.totalAmount,
     currency: targetCurrency,
-    conversionNote
+    conversionNote,
+    conversion
+  };
+}
+
+/**
+ * Build a history entry capturing the full monetary breakdown of an invoice context.
+ */
+export function buildHistoryEntry(
+  ctx: InvoiceContext,
+  options: { date?: string; pdfPath: string }
+): InvoiceHistoryEntry & { pdfPath: string };
+export function buildHistoryEntry(
+  ctx: InvoiceContext,
+  options?: { date?: string; pdfPath?: string }
+): InvoiceHistoryEntry;
+export function buildHistoryEntry(
+  ctx: InvoiceContext,
+  options?: { date?: string; pdfPath?: string }
+): InvoiceHistoryEntry {
+  const rawDate = options?.date ?? ctx.invoiceDate;
+  const parsedDate = parseCalendarDate(rawDate);
+  if (!parsedDate) {
+    throw new HistoricalInvoiceDataError(ctx.invoiceNumber, [`invalid date "${rawDate}"`]);
+  }
+  const date = formatLocalISODate(parsedDate);
+
+  const entry: InvoiceHistoryEntry = {
+    invoiceNumber: ctx.invoiceNumber,
+    date,
+    month: ctx.monthName,
+    quantity: ctx.billingType === 'fixed' ? 1 : ctx.quantity,
+    rate: ctx.billingType === 'fixed' ? ctx.totalAmount : ctx.rate,
+    totalAmount: ctx.totalAmount,
+    currency: ctx.currency,
+    billingType: ctx.billingType,
+    lineItems: ctx.lineItems.map(item => ({ ...item })),
+    subtotal: ctx.subtotal,
+    taxRate: ctx.taxRate,
+    taxAmount: ctx.taxAmount
+  };
+
+  if (options?.pdfPath !== undefined) {
+    entry.pdfPath = options.pdfPath;
+  }
+  if (ctx.conversion !== undefined) {
+    entry.conversion = { ...ctx.conversion };
+  }
+
+  return entry;
+}
+
+/**
+ * Rebuild an InvoiceContext solely from persisted monetary history data.
+ * Fails loudly with HistoricalInvoiceDataError on legacy or inconsistent entries.
+ */
+export function buildHistoricalInvoiceContext(
+  provider: Provider,
+  client: Client,
+  translations: Translations,
+  entry: InvoiceHistoryEntry
+): InvoiceContext {
+  const issues: string[] = [];
+  const parsed = historyEntrySchema.safeParse(entry);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      issues.push(`${issue.path.join('.') || 'entry'}: ${issue.message}`);
+    }
+  }
+
+  const bankDetails = resolveBankDetails(client, provider);
+  if (!bankDetails) {
+    issues.push('bankDetails could not be resolved');
+  }
+
+  if (!parsed.success || !bankDetails) {
+    throw new HistoricalInvoiceDataError(entry?.invoiceNumber, issues);
+  }
+
+  const data = parsed.data;
+  const lineSum = data.lineItems.reduce((sum, item) => sum + item.total, 0);
+  if (Math.abs(lineSum - data.subtotal) > AMOUNT_TOLERANCE) {
+    issues.push(`lineItems sum (${lineSum.toFixed(2)}) does not match subtotal (${data.subtotal.toFixed(2)})`);
+  }
+  const expectedTax = data.subtotal * data.taxRate;
+  if (Math.abs(expectedTax - data.taxAmount) > AMOUNT_TOLERANCE) {
+    issues.push(`subtotal * taxRate (${expectedTax.toFixed(2)}) does not match taxAmount (${data.taxAmount.toFixed(2)})`);
+  }
+  const expectedTotal = data.subtotal + data.taxAmount;
+  if (Math.abs(expectedTotal - data.totalAmount) > AMOUNT_TOLERANCE) {
+    issues.push(`subtotal + taxAmount (${expectedTotal.toFixed(2)}) does not match totalAmount (${data.totalAmount.toFixed(2)})`);
+  }
+  if (issues.length > 0) {
+    throw new HistoricalInvoiceDataError(data.invoiceNumber, issues);
+  }
+
+  const parsedDate = parseCalendarDate(data.date)!;
+  const lang = client.language || 'de';
+  const invoiceDate = formatDate(parsedDate, lang, client.dateFormat);
+  const dueDate = client.paymentTermsDays && client.paymentTermsDays > 0
+    ? formatDate(calculateDueDate(parsedDate, client.paymentTermsDays), lang, client.dateFormat)
+    : undefined;
+
+  let servicePeriod = data.month;
+  let monthName = data.month;
+  const parsedMonth = /^[A-Za-z]+\s+\d{4}$/.test(data.month)
+    ? parseCalendarDate(`1 ${data.month}`)
+    : null;
+  if (parsedMonth) {
+    const computed = getServicePeriod(parsedMonth, lang);
+    servicePeriod = computed.servicePeriod;
+    monthName = computed.monthName;
+  }
+
+  const emailLang = client.emailLanguage || lang;
+  return {
+    provider,
+    client,
+    translations,
+    invoiceNumber: data.invoiceNumber,
+    invoiceDate,
+    dueDate,
+    servicePeriod,
+    monthName,
+    totalAmount: data.totalAmount,
+    quantity: data.quantity,
+    rate: data.rate,
+    billingType: data.billingType ?? data.lineItems[0].billingType,
+    currency: data.currency,
+    lang,
+    serviceDescription: buildServiceDescription(client, monthName, lang),
+    emailServiceDescription: buildServiceDescription(client, monthName, emailLang),
+    bankDetails,
+    lineItems: data.lineItems.map(item => ({ ...item })),
+    subtotal: data.subtotal,
+    taxAmount: data.taxAmount,
+    taxRate: data.taxRate,
+    ...(data.conversion ? { conversion: { ...data.conversion }, conversionNote: data.conversion.note } : {})
   };
 }
 

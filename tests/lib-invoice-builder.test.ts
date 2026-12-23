@@ -7,6 +7,9 @@ import {
   getServicePeriod,
   buildInvoiceContext,
   applyCurrencyConversion,
+  buildHistoryEntry,
+  buildHistoricalInvoiceContext,
+  HistoricalInvoiceDataError,
   getDefaultBillingMonth,
   parseMonthArg,
   incrementInvoiceNumber
@@ -424,6 +427,172 @@ describe('invoice-builder', () => {
       const ctx = buildInvoiceContext(validProvider, client, translations, { quantity: 40 });
 
       await expect(applyCurrencyConversion(ctx)).rejects.toThrow(/503/);
+    });
+
+    it('stores conversion details with and without note', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ date: '2024-03-15', rates: { EUR: 0.5 } })
+      }));
+
+      const withNoteClient: Client = {
+        ...validClient,
+        service: { ...validClient.service, invoiceCurrency: 'EUR', includeConversion: true }
+      };
+      const withNote = await applyCurrencyConversion(buildInvoiceContext(validProvider, withNoteClient, translations, { quantity: 10 }));
+      expect(withNote.conversion).toEqual({ rate: 0.5, date: '2024-03-15', note: withNote.conversionNote });
+
+      const withoutNoteClient: Client = {
+        ...validClient,
+        service: { ...validClient.service, invoiceCurrency: 'EUR', includeConversion: false }
+      };
+      const withoutNote = await applyCurrencyConversion(buildInvoiceContext(validProvider, withoutNoteClient, translations, { quantity: 10 }));
+      expect(withoutNote.conversion).toEqual({ rate: 0.5, date: '2024-03-15' });
+    });
+  });
+
+  describe('buildHistoryEntry', () => {
+    it('persists breakdown, omits undefined pdfPath, and normalizes en-GB Sept dates', () => {
+      const ctx = buildInvoiceContext(validProvider, validClient, translations, { quantity: 10 });
+      ctx.invoiceDate = '15 Sept 2025';
+      const entry = buildHistoryEntry(ctx);
+      expect(entry.date).toBe('2025-09-15');
+      expect('pdfPath' in entry).toBe(false);
+      expect(entry.subtotal).toBe(1000);
+      expect(entry.taxRate).toBe(0.19);
+      expect(entry.taxAmount).toBeCloseTo(190);
+      expect(entry.billingType).toBe('hourly');
+      expect(entry.lineItems).toEqual(ctx.lineItems);
+      expect(entry.lineItems).not.toBe(ctx.lineItems);
+    });
+
+    it('uses quantity=1 and rate=totalAmount for fixed billing and includes pdfPath when supplied', () => {
+      const fixedClient: Client = { ...validClient, service: { ...validClient.service, billingType: 'fixed' } };
+      const ctx = buildInvoiceContext(validProvider, fixedClient, translations, { quantity: 500 });
+      const entry = buildHistoryEntry(ctx, { date: '2025-11-15', pdfPath: '/tmp/inv.pdf' });
+      expect(entry.quantity).toBe(1);
+      expect(entry.rate).toBeCloseTo(595);
+      expect(entry.pdfPath).toBe('/tmp/inv.pdf');
+    });
+
+    it('throws HistoricalInvoiceDataError when invoiceDate or options.date cannot be parsed', () => {
+      const ctx = buildInvoiceContext(validProvider, validClient, translations, { quantity: 10 });
+      ctx.invoiceDate = '2024-02-31';
+      expect(() => buildHistoryEntry(ctx)).toThrow(HistoricalInvoiceDataError);
+      ctx.invoiceDate = '15 Nov 2025';
+      expect(() => buildHistoryEntry(ctx, { date: '2024-02-31' })).toThrow(HistoricalInvoiceDataError);
+      expect(buildHistoryEntry(ctx, { date: '15.11.2025' }).date).toBe('2025-11-15');
+    });
+  });
+
+  describe('buildHistoricalInvoiceContext', () => {
+    afterEach(() => {
+      clearExchangeRateCache();
+      vi.unstubAllGlobals();
+    });
+
+    it('round-trips a converted invoice after client config changes', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ date: '2024-03-15', rates: { EUR: 0.5 } })
+      }));
+      const originalClient: Client = {
+        ...validClient,
+        paymentTermsDays: 14,
+        service: { ...validClient.service, invoiceCurrency: 'EUR', includeConversion: true }
+      };
+      const original = await applyCurrencyConversion(
+        buildInvoiceContext(validProvider, originalClient, translations, { quantity: 40, billingMonth: new Date(2024, 10, 1) })
+      );
+      const entry = buildHistoryEntry(original, { date: '2024-12-01' });
+
+      const mutatedClient: Client = {
+        ...originalClient,
+        taxRate: 0.07,
+        service: { ...originalClient.service, rate: 999, currency: 'USD', invoiceCurrency: undefined }
+      };
+      const rebuilt = buildHistoricalInvoiceContext(validProvider, mutatedClient, translations, entry);
+
+      expect(rebuilt.currency).toBe('EUR');
+      expect(rebuilt.lineItems).toEqual(original.lineItems);
+      expect(rebuilt.subtotal).toBe(original.subtotal);
+      expect(rebuilt.taxRate).toBe(0.19);
+      expect(rebuilt.taxAmount).toBe(original.taxAmount);
+      expect(rebuilt.totalAmount).toBe(original.totalAmount);
+      expect(rebuilt.conversion).toEqual(original.conversion);
+      expect(rebuilt.conversionNote).toBe(original.conversionNote);
+      expect(rebuilt.dueDate).toBeDefined();
+    });
+
+    it('preserves billingType, verbatim custom period, localized German month, and note-less conversion', () => {
+      const mixedClient: Client = {
+        ...validClient,
+        language: 'de',
+        service: { ...validClient.service, billingType: 'daily' },
+        lineItems: [
+          { description: 'Fixed fee', quantity: 500, rate: 1, billingType: 'fixed' },
+          { description: 'Days', quantity: 2, rate: 100, billingType: 'daily' }
+        ]
+      };
+      const ctx = buildInvoiceContext(validProvider, mixedClient, translations, { quantity: 2, period: 'June 16 - 30' });
+      const entry = buildHistoryEntry(ctx, { date: '2026-07-01' });
+      const rebuilt = buildHistoricalInvoiceContext(validProvider, mixedClient, translations, entry);
+
+      expect(rebuilt.billingType).toBe('daily');
+      expect(rebuilt.servicePeriod).toBe('June 16 - 30');
+      expect(rebuilt.monthName).toBe('June 16 - 30');
+      expect(rebuilt.invoiceDate).toBe('01.07.2026');
+
+      const deStd = buildHistoricalInvoiceContext(validProvider, mixedClient, translations, {
+        ...entry, month: 'November 2024', conversion: { rate: 0.9, date: '2024-12-01' }
+      });
+      expect(deStd.servicePeriod).toContain('Nov');
+      expect(deStd.conversion).toEqual({ rate: 0.9, date: '2024-12-01' });
+      expect(deStd.conversionNote).toBeUndefined();
+    });
+
+    const baseEntry = () => ({
+      invoiceNumber: 'AC-5',
+      date: '2024-12-01',
+      month: 'November 2024',
+      quantity: 10,
+      rate: 100,
+      billingType: 'hourly' as const,
+      lineItems: [{ description: 'Consulting', quantity: 10, rate: 100, billingType: 'hourly' as const, total: 1000 }],
+      subtotal: 1000,
+      taxRate: 0.19,
+      taxAmount: 190,
+      totalAmount: 1190,
+      currency: 'EUR'
+    });
+
+    it.each([
+      ['legacy entry missing breakdown', { invoiceNumber: 'AC-1', date: '2024-12-01', month: 'November 2024', quantity: 10, rate: 100, totalAmount: 1190, currency: 'EUR' }],
+      ['empty lineItems', { ...baseEntry(), lineItems: [] }],
+      ['non-object lineItem', { ...baseEntry(), lineItems: [null] }],
+      ['line item missing total', { ...baseEntry(), lineItems: [{ description: 'X', quantity: 1, rate: 1000, billingType: 'fixed' }] }],
+      ['NaN subtotal', { ...baseEntry(), subtotal: Number.NaN }],
+      ['Infinity total', { ...baseEntry(), totalAmount: Number.POSITIVE_INFINITY }],
+      ['invalid currency', { ...baseEntry(), currency: 'GBP' }],
+      ['rollover date', { ...baseEntry(), date: '2024-02-31' }],
+      ['taxRate out of range', { ...baseEntry(), taxRate: 1.5 }],
+      ['non-object conversion', { ...baseEntry(), conversion: 'bad' }],
+      ['non-positive conversion rate', { ...baseEntry(), conversion: { rate: 0, date: '2024-12-01' } }],
+      ['invalid conversion date', { ...baseEntry(), conversion: { rate: 0.5, date: '2024-02-31' } }],
+      ['line sum mismatch', { ...baseEntry(), subtotal: 900 }],
+      ['tax mismatch', { ...baseEntry(), taxAmount: 100 }],
+      ['total mismatch', { ...baseEntry(), totalAmount: 1500 }]
+    ])('throws HistoricalInvoiceDataError for %s', (_label, badEntry) => {
+      expect(() =>
+        buildHistoricalInvoiceContext(validProvider, validClient, translations, badEntry as never)
+      ).toThrow(HistoricalInvoiceDataError);
+    });
+
+    it('throws HistoricalInvoiceDataError when bank details cannot be resolved', () => {
+      const noBankProvider: Provider = { ...validProvider, bank: undefined, banks: undefined };
+      expect(() =>
+        buildHistoricalInvoiceContext(noBankProvider, validClient, translations, baseEntry())
+      ).toThrow(/bankDetails/);
     });
   });
 });
