@@ -1,11 +1,12 @@
 /**
  * Invoice endpoint tests
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { InvoicrApiServer } from '../../src/api/index.js';
+import { clearExchangeRateCache } from '../../src/lib/exchange-rate.js';
 import { httpRequest, validProvider, validClient, TEST_PORT_BASE, TEST_PERSONA } from './test-utils.js';
 
 describe('API invoice endpoints', { sequential: true }, () => {
@@ -147,7 +148,94 @@ describe('API invoice endpoints', { sequential: true }, () => {
     });
 
     expect(historyResponse.body.invoices).toHaveLength(1);
-    expect(historyResponse.body.invoices[0].invoiceNumber).toBe('TC-1');
+    const entry = historyResponse.body.invoices[0];
+    expect(entry.invoiceNumber).toBe('TC-1');
+    expect('pdfPath' in entry).toBe(false);
+    expect(entry.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(entry.billingType).toBe('hourly');
+    expect(entry.subtotal).toBe(4000);
+    expect(entry.taxRate).toBe(0.19);
+    expect(entry.taxAmount).toBeCloseTo(760);
+    expect(entry.totalAmount).toBeCloseTo(4760);
+    expect(entry.lineItems).toEqual([
+      {
+        description: validClient.service.description,
+        quantity: 40,
+        rate: 100,
+        billingType: 'hourly',
+        total: 4000
+      }
+    ]);
+  });
+
+  describe('currency-converted history persistence', () => {
+    afterEach(() => {
+      clearExchangeRateCache();
+      vi.unstubAllGlobals();
+    });
+
+    it('persists converted EUR line items, totals, and conversion details', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ date: '2024-11-30', rates: { EUR: 0.5 } })
+      }));
+
+      await httpRequest({
+        method: 'PUT',
+        path: `/api/personas/${TEST_PERSONA}/provider`,
+        port: testPort,
+        body: validProvider
+      });
+
+      await httpRequest({
+        method: 'POST',
+        path: `/api/personas/${TEST_PERSONA}/clients`,
+        port: testPort,
+        body: {
+          directoryName: 'converted-client',
+          ...validClient,
+          taxRate: 0.19,
+          service: {
+            ...validClient.service,
+            currency: 'USD',
+            invoiceCurrency: 'EUR',
+            includeConversion: true
+          }
+        }
+      });
+
+      const response = await httpRequest({
+        method: 'POST',
+        path: `/api/personas/${TEST_PERSONA}/invoice/generate`,
+        port: testPort,
+        body: {
+          clientName: 'converted-client',
+          quantity: 40,
+          month: '11-2024',
+          generatePdf: false
+        }
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.currency).toBe('EUR');
+
+      const historyResponse = await httpRequest({
+        method: 'GET',
+        path: `/api/personas/${TEST_PERSONA}/clients/converted-client/history`,
+        port: testPort
+      });
+      const entry = historyResponse.body.invoices[0];
+      expect(entry.currency).toBe('EUR');
+      expect(entry.subtotal).toBe(2000);
+      expect(entry.taxRate).toBe(0.19);
+      expect(entry.taxAmount).toBe(380);
+      expect(entry.totalAmount).toBe(2380);
+      expect(entry.lineItems[0].total).toBe(2000);
+      expect(entry.lineItems[0].rate).toBe(50);
+      expect(entry.conversion).toMatchObject({ rate: 0.5, date: '2024-11-30' });
+      expect(entry.conversion.note).toContain('4000.00 USD');
+      expect(entry.conversion.note).toContain('2000.00 EUR');
+    });
   });
 
   it('should fail generate with zero quantity', async () => {

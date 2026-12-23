@@ -10,6 +10,7 @@ import {
   getClientInfo,
   buildInvoiceContext,
   applyCurrencyConversion,
+  buildHistoryEntry,
   generateDocx,
   generateDocuments,
   detectPdfConverter,
@@ -186,19 +187,10 @@ export function generateInvoice(ctx: ServerContext) {
     }
 
     // Add to history
-    // For fixed billing type, store qty=1 and rate=totalAmount for cleaner display
-    const historyQuantity = context.billingType === 'fixed' ? 1 : context.quantity;
-    const historyRate = context.billingType === 'fixed' ? context.totalAmount : context.rate;
-    addHistoryEntry(clientInfo.directory, {
-      invoiceNumber: context.invoiceNumber,
-      date: context.invoiceDate,
-      month: context.monthName,
-      quantity: historyQuantity,
-      rate: historyRate,
-      totalAmount: context.totalAmount,
-      currency: context.currency,
-      pdfPath: result.pdfPath
-    });
+    addHistoryEntry(
+      clientInfo.directory,
+      buildHistoryEntry(context, { pdfPath: result.pdfPath })
+    );
 
     // Update client's next invoice number
     const updatedClient = {

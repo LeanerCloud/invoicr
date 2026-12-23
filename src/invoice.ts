@@ -3,9 +3,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { Provider, Client, Translations, InvoiceContext, ResolvedLineItem, EInvoiceFormat, CountryCode } from './types.js';
-import { formatDate, formatCurrency, getServiceDescription, calculateDueDate, sanitizeFilenamePart } from './utils.js';
+import { formatDate, formatCurrency, getServiceDescription, calculateDueDate, sanitizeFilenamePart, formatLocalISODate } from './utils.js';
 import { generateInvoiceFromTemplate } from './lib/template-generator.js';
-import { applyCurrencyConversion } from './lib/invoice-builder.js';
+import { applyCurrencyConversion, buildHistoryEntry } from './lib/invoice-builder.js';
 import { createEmail } from './email.js';
 import { convertDocxToPdf } from './lib/pdf-converter.js';
 import { validateProvider, validateClient } from './schemas/index.js';
@@ -389,19 +389,13 @@ async function runInvoice() {
     }
 
     // Save to history
-    // For fixed billing type, store qty=1 and rate=totalAmount for cleaner display
-    const historyQuantity = billingType === 'fixed' ? 1 : quantity;
-    const historyRate = billingType === 'fixed' ? totalAmount : rate;
-    saveToHistory(outputDir, {
-      invoiceNumber,
-      date: invoiceDateObj.toISOString().split('T')[0],
-      month: monthName,
-      quantity: historyQuantity,
-      rate: historyRate,
-      totalAmount,
-      currency,
-      pdfPath
-    });
+    saveToHistory(
+      outputDir,
+      buildHistoryEntry(ctx, {
+        date: formatLocalISODate(invoiceDateObj),
+        pdfPath
+      })
+    );
 
     // Update next invoice number
     client.nextInvoiceNumber++;
