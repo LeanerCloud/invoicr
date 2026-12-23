@@ -10,11 +10,16 @@ import {
   loadProvider,
   getClientInfo,
   buildInvoiceContext,
+  buildHistoricalInvoiceContext,
+  HistoricalInvoiceDataError,
   getDefaultBillingMonth,
+  loadHistoryStrict,
+  matchHistoryEntryByPdf,
   findHistoryEntryByPdf,
   sendInvoiceEmails,
   type ClientInfo,
-  type GeneratedInvoiceInfo
+  type GeneratedInvoiceInfo,
+  type InvoiceContext
 } from '../../lib/index.js';
 import { createEmail } from '../../email.js';
 import { loadTranslations } from '../helpers/translations.js';
@@ -74,55 +79,33 @@ export function emailInvoice(ctx: ServerContext) {
       return;
     }
 
-    // Look up invoice in history to get accurate month data
-    const historyPath = path.join(clientInfo.directory, 'history.json');
-    let historicalInvoice: { invoiceNumber: string; month: string; quantity: number; rate: number; totalAmount: number; currency?: string } | undefined;
-
-    if (fs.existsSync(historyPath)) {
-      try {
-        const history = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
-        // Find invoice by pdfPath or invoice number extracted from filename
-        historicalInvoice = history.invoices?.find((inv: { pdfPath?: string; invoiceNumber: string }) =>
-          inv.pdfPath === pdfPath || pdfPath.includes(inv.invoiceNumber)
-        );
-      } catch (err) {
-        // History parsing failed, continue with defaults
-      }
+    // Look up invoice in history strictly so corrupt or incomplete records fail loudly
+    let history;
+    try {
+      history = loadHistoryStrict(clientInfo.directory);
+    } catch (err) {
+      res.error(err instanceof Error ? err.message : 'Invalid history.json', 400);
+      return;
     }
+    const historicalInvoice = matchHistoryEntryByPdf(history.invoices, pdfPath);
 
-    // Build invoice context for email
     const translations = loadTranslations(clientInfo.client.language);
-
-    // Use historical month if available, otherwise default to current
-    let billingMonth: Date;
-    if (historicalInvoice?.month) {
-      // Parse month string like "November 2025" back to Date
-      const parsedDate = new Date(historicalInvoice.month + ' 1');
-      if (!isNaN(parsedDate.getTime())) {
-        billingMonth = parsedDate;
-      } else {
-        billingMonth = getDefaultBillingMonth();
+    let context: InvoiceContext;
+    if (historicalInvoice) {
+      try {
+        context = buildHistoricalInvoiceContext(provider, clientInfo.client, translations, historicalInvoice);
+      } catch (err) {
+        if (err instanceof HistoricalInvoiceDataError) {
+          res.error(err.message, 400);
+          return;
+        }
+        throw err;
       }
     } else {
-      billingMonth = getDefaultBillingMonth();
-    }
-
-    const context = buildInvoiceContext(provider, clientInfo.client, translations, {
-      quantity: historicalInvoice?.quantity || 1,
-      billingMonth
-    });
-
-    // Override with actual invoice data if available (may have been billed in
-    // a different currency than the client's current config, e.g. after conversion)
-    if (historicalInvoice) {
-      context.invoiceNumber = historicalInvoice.invoiceNumber;
-      context.monthName = historicalInvoice.month;
-      context.totalAmount = historicalInvoice.totalAmount;
-      context.quantity = historicalInvoice.quantity;
-      context.rate = historicalInvoice.rate;
-      context.currency = (historicalInvoice.currency as 'EUR' | 'USD') || context.currency;
-    } else {
-      // Fallback to extracting invoice number from filename
+      context = buildInvoiceContext(provider, clientInfo.client, translations, {
+        quantity: 1,
+        billingMonth: getDefaultBillingMonth()
+      });
       context.invoiceNumber = path.basename(pdfPath, '.pdf');
     }
 

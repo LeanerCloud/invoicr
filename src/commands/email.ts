@@ -7,10 +7,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { validateProvider, validateClient } from '../schemas/index.js';
-import { buildInvoiceContext, getDefaultBillingMonth } from '../lib/invoice-builder.js';
+import { buildHistoricalInvoiceContext } from '../lib/invoice-builder.js';
+import { loadHistoryStrict, findInvoiceAttachments, type InvoiceHistoryEntry } from '../lib/history-manager.js';
 import { createEmail } from '../email.js';
 import { loadTranslations } from '../api/helpers/translations.js';
-import { Provider, Client } from '../types.js';
+import { Provider, Client, InvoiceContext } from '../types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -85,27 +86,12 @@ try {
 
 // Load invoice history
 const outputDir = path.dirname(clientPath);
-const historyPath = path.join(outputDir, 'history.json');
-
-interface HistoryEntry {
-  invoiceNumber: string;
-  date: string;
-  month: string;
-  quantity: number;
-  rate: number;
-  totalAmount: number;
-  currency: string;
-  pdfPath?: string;
-}
-
-let invoices: HistoryEntry[] = [];
-if (fs.existsSync(historyPath)) {
-  try {
-    const history = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
-    invoices = history.invoices || [];
-  } catch {
-    // ignore
-  }
+let invoices: InvoiceHistoryEntry[];
+try {
+  invoices = loadHistoryStrict(outputDir).invoices;
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
 }
 
 if (invoices.length === 0) {
@@ -114,7 +100,7 @@ if (invoices.length === 0) {
 }
 
 // Find the invoice to email
-let invoice: HistoryEntry;
+let invoice: InvoiceHistoryEntry;
 if (requestedInvoiceNumber) {
   const found = invoices.find(i => i.invoiceNumber === requestedInvoiceNumber);
   if (!found) {
@@ -130,56 +116,31 @@ if (requestedInvoiceNumber) {
   console.log(`Using most recent invoice: ${invoice.invoiceNumber} (${invoice.month})`);
 }
 
-// Find the PDF file
-let pdfPath = invoice.pdfPath;
-if (!pdfPath || !fs.existsSync(pdfPath)) {
-  // Try to find PDF in the output directory
-  const files = fs.readdirSync(outputDir).filter(f =>
-    f.endsWith('.pdf') && f.includes(invoice.invoiceNumber)
-  );
-  if (files.length > 0) {
-    pdfPath = path.join(outputDir, files[0]);
-  } else {
-    console.error(`PDF file not found for invoice ${invoice.invoiceNumber}`);
-    process.exit(1);
-  }
-}
-
-// Check for e-invoice XML
-const eInvoiceFiles = fs.readdirSync(outputDir).filter(f =>
-  f.endsWith('.xml') && f.includes(invoice.invoiceNumber)
+// Find the PDF (and optional e-invoice XML) attachments
+const { pdfPath, eInvoicePath } = findInvoiceAttachments(
+  outputDir,
+  invoice.invoiceNumber,
+  invoice.pdfPath
 );
+if (!pdfPath) {
+  console.error(`PDF file not found for invoice ${invoice.invoiceNumber}`);
+  process.exit(1);
+}
 
 const attachments = [pdfPath];
-if (eInvoiceFiles.length > 0) {
-  attachments.push(path.join(outputDir, eInvoiceFiles[0]));
+if (eInvoicePath) {
+  attachments.push(eInvoicePath);
 }
 
-// Build invoice context for email
+// Rebuild invoice context strictly from persisted monetary history data
 const translations = loadTranslations(client.language);
-
-let billingMonth: Date;
-if (invoice.month) {
-  const parsedDate = new Date(invoice.month + ' 1');
-  billingMonth = !isNaN(parsedDate.getTime()) ? parsedDate : getDefaultBillingMonth();
-} else {
-  billingMonth = getDefaultBillingMonth();
+let ctx: InvoiceContext;
+try {
+  ctx = buildHistoricalInvoiceContext(provider, client, translations, invoice);
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
 }
-
-const ctx = buildInvoiceContext(provider, client, translations, {
-  quantity: invoice.quantity || 1,
-  billingMonth
-});
-
-// Override with actual invoice data (the invoice may have been billed in a
-// different currency than the client's current config, e.g. after a currency
-// conversion was applied at generation time)
-ctx.invoiceNumber = invoice.invoiceNumber;
-ctx.monthName = invoice.month;
-ctx.totalAmount = invoice.totalAmount;
-ctx.quantity = invoice.quantity;
-ctx.rate = invoice.rate;
-ctx.currency = (invoice.currency as 'EUR' | 'USD') || ctx.currency;
 
 // Show summary
 console.log(`\nEmailing invoice ${invoice.invoiceNumber} (${invoice.month})`);
@@ -188,8 +149,8 @@ if (client.email?.cc?.length) {
   console.log(`  CC:   ${client.email.cc.join(', ')}`);
 }
 console.log(`  PDF:  ${path.basename(pdfPath)}`);
-if (eInvoiceFiles.length > 0) {
-  console.log(`  XML:  ${eInvoiceFiles[0]}`);
+if (eInvoicePath) {
+  console.log(`  XML:  ${path.basename(eInvoicePath)}`);
 }
 if (isTestMode) {
   console.log(`  MODE: TEST (sending to ${provider.email})`);

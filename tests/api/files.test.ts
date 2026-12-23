@@ -279,16 +279,13 @@ describe('API file operation endpoints', { sequential: true }, () => {
       expect([200, 500]).toContain(response.status);
     });
 
-    it.skip('should handle corrupted history.json gracefully', async () => {
-      // Create provider
+    it('returns 400 for corrupted history.json', async () => {
       await httpRequest({
         method: 'PUT',
         path: `/api/personas/${TEST_PERSONA}/provider`,
         port: testPort,
         body: validProvider
       });
-
-      // Create client
       await httpRequest({
         method: 'POST',
         path: `/api/personas/${TEST_PERSONA}/clients`,
@@ -296,7 +293,6 @@ describe('API file operation endpoints', { sequential: true }, () => {
         body: { directoryName: 'test-client', ...validClient }
       });
 
-      // Create fake PDF and corrupted history
       const clientDir = path.join(tempDir, TEST_PERSONA, 'clients', 'test-client');
       const fakePdf = path.join(clientDir, 'TC-1.pdf');
       fs.writeFileSync(fakePdf, 'fake pdf content');
@@ -306,15 +302,46 @@ describe('API file operation endpoints', { sequential: true }, () => {
         method: 'POST',
         path: `/api/personas/${TEST_PERSONA}/invoice/email`,
         port: testPort,
-        body: {
-          clientName: 'test-client',
-          pdfPath: fakePdf,
-          testMode: true
-        }
+        body: { clientName: 'test-client', pdfPath: fakePdf, testMode: true }
       });
 
-      // Should still work (fallback to defaults)
-      expect([200, 500]).toContain(response.status);
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('Invalid history.json');
+    });
+
+    it('returns 400 for a legacy history entry missing monetary breakdown', async () => {
+      await httpRequest({
+        method: 'PUT',
+        path: `/api/personas/${TEST_PERSONA}/provider`,
+        port: testPort,
+        body: validProvider
+      });
+      await httpRequest({
+        method: 'POST',
+        path: `/api/personas/${TEST_PERSONA}/clients`,
+        port: testPort,
+        body: { directoryName: 'test-client', ...validClient }
+      });
+
+      const clientDir = path.join(tempDir, TEST_PERSONA, 'clients', 'test-client');
+      const fakePdf = path.join(clientDir, 'TC-1.pdf');
+      fs.writeFileSync(fakePdf, 'fake pdf content');
+      fs.writeFileSync(path.join(clientDir, 'history.json'), JSON.stringify({
+        invoices: [{
+          invoiceNumber: 'TC-1', date: '2024-11-15', month: 'November 2024',
+          quantity: 40, rate: 100, totalAmount: 4000, currency: 'EUR', pdfPath: fakePdf
+        }]
+      }));
+
+      const response = await httpRequest({
+        method: 'POST',
+        path: `/api/personas/${TEST_PERSONA}/invoice/email`,
+        port: testPort,
+        body: { clientName: 'test-client', pdfPath: fakePdf, testMode: true }
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('lineItems');
     });
   });
 
