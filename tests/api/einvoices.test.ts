@@ -1,11 +1,12 @@
 /**
  * E-invoice endpoint tests
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { InvoicrApiServer } from '../../src/api/index.js';
+import { clearExchangeRateCache } from '../../src/lib/exchange-rate.js';
 import { httpRequest, validProvider, validClient, TEST_PORT_BASE, TEST_PERSONA } from './test-utils.js';
 
 describe('API e-invoice endpoints', { sequential: true }, () => {
@@ -231,6 +232,87 @@ describe('API e-invoice endpoints', { sequential: true }, () => {
       expect(eInvoiceResponse.status).toBe(200);
       expect(eInvoiceResponse.body.success).toBe(true);
       expect(eInvoiceResponse.body.format).toBeDefined();
+    });
+    describe('historical breakdown fidelity', () => {
+      afterEach(() => {
+        clearExchangeRateCache();
+        vi.unstubAllGlobals();
+      });
+
+      const seedClient = async (directoryName: string, overrides: Record<string, unknown> = {}) => {
+        await httpRequest({ method: 'PUT', path: `/api/personas/${TEST_PERSONA}/provider`, port: testPort, body: validProvider });
+        await httpRequest({
+          method: 'POST', path: `/api/personas/${TEST_PERSONA}/clients`, port: testPort,
+          body: { directoryName, ...validClient, ...overrides }
+        });
+      };
+
+      it('preserves converted EUR line amounts and tax after client config changes', { timeout: 30000 }, async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+          ok: true, json: () => Promise.resolve({ date: '2024-11-30', rates: { EUR: 0.5 } })
+        }));
+        await seedClient('conv-client', {
+          taxRate: 0.19,
+          service: { ...validClient.service, currency: 'USD', invoiceCurrency: 'EUR', includeConversion: true }
+        });
+
+        const genRes = await httpRequest({
+          method: 'POST', path: `/api/personas/${TEST_PERSONA}/invoice/generate`, port: testPort,
+          body: { clientName: 'conv-client', quantity: 40, month: '11-2024', generatePdf: false }
+        });
+        expect(genRes.status).toBe(200);
+
+        const clientConfigPath = path.join(tempDir, TEST_PERSONA, 'clients', 'conv-client', 'customer_data.json');
+        const mutated = JSON.parse(fs.readFileSync(clientConfigPath, 'utf8'));
+        mutated.taxRate = 0.07;
+        mutated.service.rate = 999;
+        mutated.service.currency = 'USD';
+        delete mutated.service.invoiceCurrency;
+        fs.writeFileSync(clientConfigPath, JSON.stringify(mutated, null, 2));
+
+        const xmlRes = await httpRequest({
+          method: 'POST', path: `/api/personas/${TEST_PERSONA}/einvoice/generate`, port: testPort,
+          body: { clientName: 'conv-client', invoiceNumber: genRes.body.invoiceNumber, format: 'xrechnung' }
+        });
+
+        expect(xmlRes.status).toBe(200);
+        const xml = fs.readFileSync(xmlRes.body.path, 'utf8');
+        expect(xml).toContain('currencyID="EUR"');
+        expect(xml).not.toContain('currencyID="USD"');
+        expect(xml).toMatch(/<cbc:LineExtensionAmount[^>]*currencyID="EUR"[^>]*>2000(?:\.00)?<\/cbc:LineExtensionAmount>/);
+        expect(xml).toMatch(/<cbc:TaxAmount[^>]*currencyID="EUR"[^>]*>380(?:\.00)?<\/cbc:TaxAmount>/);
+        expect(xml).toMatch(/<cbc:PayableAmount[^>]*currencyID="EUR"[^>]*>2380(?:\.00)?<\/cbc:PayableAmount>/);
+        expect(xml).toMatch(/<cbc:PriceAmount[^>]*currencyID="EUR"[^>]*>50(?:\.00)?<\/cbc:PriceAmount>/);
+        expect(xml).toMatch(/<cbc:Percent>19(?:\.00)?<\/cbc:Percent>/);
+        expect(xml).not.toContain('999');
+      });
+
+      it('returns 400 for a legacy history entry missing monetary breakdown', async () => {
+        await seedClient('legacy-client');
+        const historyPath = path.join(tempDir, TEST_PERSONA, 'clients', 'legacy-client', 'history.json');
+        fs.writeFileSync(historyPath, JSON.stringify({
+          invoices: [{ invoiceNumber: 'TC-1', date: '2024-11-15', month: 'November 2024', quantity: 40, rate: 100, totalAmount: 4760, currency: 'EUR' }]
+        }));
+
+        const res = await httpRequest({
+          method: 'POST', path: `/api/personas/${TEST_PERSONA}/einvoice/generate`, port: testPort,
+          body: { clientName: 'legacy-client', invoiceNumber: 'TC-1', format: 'xrechnung' }
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toContain('lineItems');
+      });
+
+      it('returns 400 for corrupt history.json', async () => {
+        await seedClient('corrupt-client');
+        fs.writeFileSync(path.join(tempDir, TEST_PERSONA, 'clients', 'corrupt-client', 'history.json'), 'not-json');
+
+        const res = await httpRequest({
+          method: 'POST', path: `/api/personas/${TEST_PERSONA}/einvoice/generate`, port: testPort,
+          body: { clientName: 'corrupt-client', invoiceNumber: 'TC-1', format: 'xrechnung' }
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toContain('Invalid history.json');
+      });
     });
   });
 });

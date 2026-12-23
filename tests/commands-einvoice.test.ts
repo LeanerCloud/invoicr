@@ -39,6 +39,17 @@ describe('invoicr-einvoice command', () => {
       month: 'November 2024',
       quantity: 40,
       rate: 100,
+      billingType: 'hourly',
+      lineItems: [{
+        description: 'Consulting',
+        quantity: 40,
+        rate: 100,
+        billingType: 'hourly',
+        total: 4000
+      }],
+      subtotal: 4000,
+      taxRate: 0.19,
+      taxAmount: 760,
       totalAmount: 4760,
       currency: 'EUR'
     }]
@@ -75,74 +86,46 @@ describe('invoicr-einvoice command', () => {
   describe('--list-formats', () => {
     it('should list available formats', () => {
       const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
+      const output = execSync(`node "${distPath}" --list-formats`, {
+        encoding: 'utf8',
+        cwd: tempDir
+      });
 
-      try {
-        const output = execSync(`node "${distPath}" --list-formats`, {
-          encoding: 'utf8',
-          cwd: tempDir
-        });
-
-        expect(output).toContain('Germany');
-        expect(output).toContain('xrechnung');
-        expect(output).toContain('zugferd');
-        expect(output).toContain('Romania');
-        expect(output).toContain('cius-ro');
-      } catch (error) {
-        // Command might fail in test environment, check error output
-        const err = error as { stdout?: string; stderr?: string };
-        if (err.stdout) {
-          expect(err.stdout).toContain('Germany');
-        }
-      }
+      expect(output).toContain('Germany');
+      expect(output).toContain('xrechnung');
+      expect(output).toContain('zugferd');
+      expect(output).toContain('Romania');
+      expect(output).toContain('cius-ro');
     });
   });
 
   describe('--help', () => {
     it('should show help message', () => {
       const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
+      const output = execSync(`node "${distPath}" --help`, {
+        encoding: 'utf8',
+        cwd: tempDir
+      });
 
-      try {
-        const output = execSync(`node "${distPath}" --help`, {
-          encoding: 'utf8',
-          cwd: tempDir
-        });
-
-        expect(output).toContain('invoicr-einvoice');
-        expect(output).toContain('--format');
-        expect(output).toContain('--validate-only');
-      } catch (error) {
-        const err = error as { stdout?: string };
-        if (err.stdout) {
-          expect(err.stdout).toContain('invoicr-einvoice');
-        }
-      }
+      expect(output).toContain('invoicr-einvoice');
+      expect(output).toContain('--format');
+      expect(output).toContain('--validate-only');
     });
   });
 
   describe('--validate-only', () => {
     it('should validate without generating', () => {
       const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
+      const output = execSync(`node "${distPath}" test-client --validate-only`, {
+        encoding: 'utf8',
+        cwd: tempDir
+      });
 
-      try {
-        const output = execSync(`node "${distPath}" test-client --validate-only`, {
-          encoding: 'utf8',
-          cwd: tempDir
-        });
+      expect(output).toContain('Validation passed');
+      expect(output).toContain('--validate-only');
 
-        expect(output).toContain('Validation passed');
-        expect(output).toContain('--validate-only');
-
-        // Should not create any e-invoice file
-        const files = fs.readdirSync(clientDir);
-        const xmlFiles = files.filter(f => f.endsWith('.xml'));
-        expect(xmlFiles.length).toBe(0);
-      } catch (error) {
-        const err = error as { stdout?: string; status?: number };
-        // If validation passes but command exits, check stdout
-        if (err.stdout && err.stdout.includes('Validation passed')) {
-          expect(err.stdout).toContain('Validation passed');
-        }
-      }
+      const files = fs.readdirSync(clientDir);
+      expect(files.filter(f => f.endsWith('.xml'))).toHaveLength(0);
     });
   });
 
@@ -245,44 +228,94 @@ describe('invoicr-einvoice command', () => {
   describe('e-invoice generation', () => {
     it('should generate e-invoice XML', () => {
       const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
+      const output = execSync(`node "${distPath}" test-client`, {
+        encoding: 'utf8',
+        cwd: tempDir
+      });
 
-      try {
-        const output = execSync(`node "${distPath}" test-client`, {
-          encoding: 'utf8',
-          cwd: tempDir
-        });
-
-        expect(output).toContain('E-invoice created');
-
-        // Check for generated file
-        const files = fs.readdirSync(clientDir);
-        const xmlFiles = files.filter(f => f.endsWith('.xml'));
-        expect(xmlFiles.length).toBe(1);
-      } catch (error) {
-        const err = error as { stdout?: string };
-        // Even if it fails, check if it got far enough
-        if (err.stdout) {
-          // Might fail due to library issues but should show progress
-          expect(err.stdout.length).toBeGreaterThan(0);
-        }
-      }
+      expect(output).toContain('E-invoice created');
+      const xmlFiles = fs.readdirSync(clientDir).filter(f => f.endsWith('.xml'));
+      expect(xmlFiles).toHaveLength(1);
     });
 
     it('should generate e-invoice with specific format', () => {
       const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
+      const output = execSync(`node "${distPath}" test-client --format=xrechnung`, {
+        encoding: 'utf8',
+        cwd: tempDir
+      });
 
+      expect(output).toContain('XRECHNUNG');
+    });
+
+    it('preserves converted EUR breakdown even when client config changed to USD', () => {
+      const mutatedClient = {
+        ...validClient,
+        taxRate: 0.07,
+        service: { ...validClient.service, rate: 999, currency: 'USD' }
+      };
+      fs.writeFileSync(path.join(clientDir, 'test-client.json'), JSON.stringify(mutatedClient, null, 2));
+      fs.writeFileSync(path.join(clientDir, 'history.json'), JSON.stringify({
+        invoices: [{
+          invoiceNumber: 'TC-001',
+          date: '2024-11-15',
+          month: 'November 2024',
+          quantity: 40,
+          rate: 50,
+          billingType: 'hourly',
+          lineItems: [{ description: 'Consulting', quantity: 40, rate: 50, billingType: 'hourly', total: 2000 }],
+          subtotal: 2000,
+          taxRate: 0.19,
+          taxAmount: 380,
+          totalAmount: 2380,
+          currency: 'EUR',
+          conversion: { rate: 0.5, date: '2024-11-15' }
+        }]
+      }, null, 2));
+
+      const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
+      execSync(`node "${distPath}" test-client --format=xrechnung`, { encoding: 'utf8', cwd: tempDir });
+
+      const xmlFile = fs.readdirSync(clientDir).find(f => f.endsWith('.xml'))!;
+      const xml = fs.readFileSync(path.join(clientDir, xmlFile), 'utf8');
+      expect(xml).toContain('currencyID="EUR"');
+      expect(xml).not.toContain('currencyID="USD"');
+      expect(xml).toMatch(/<cbc:LineExtensionAmount[^>]*currencyID="EUR"[^>]*>2000(?:\.00)?<\/cbc:LineExtensionAmount>/);
+      expect(xml).toMatch(/<cbc:TaxAmount[^>]*currencyID="EUR"[^>]*>380(?:\.00)?<\/cbc:TaxAmount>/);
+      expect(xml).toMatch(/<cbc:PayableAmount[^>]*currencyID="EUR"[^>]*>2380(?:\.00)?<\/cbc:PayableAmount>/);
+      expect(xml).toMatch(/<cbc:PriceAmount[^>]*currencyID="EUR"[^>]*>50(?:\.00)?<\/cbc:PriceAmount>/);
+      expect(xml).toMatch(/<cbc:Percent>19(?:\.00)?<\/cbc:Percent>/);
+      expect(xml).not.toContain('999');
+    });
+
+    it('fails loudly on legacy history entry missing monetary breakdown', () => {
+      fs.writeFileSync(path.join(clientDir, 'history.json'), JSON.stringify({
+        invoices: [{
+          invoiceNumber: 'TC-001', date: '2024-11-15', month: 'November 2024',
+          quantity: 40, rate: 100, totalAmount: 4760, currency: 'EUR'
+        }]
+      }, null, 2));
+      const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
       try {
-        const output = execSync(`node "${distPath}" test-client --format=xrechnung`, {
-          encoding: 'utf8',
-          cwd: tempDir
-        });
-
-        expect(output).toContain('XRECHNUNG');
+        execSync(`node "${distPath}" test-client`, { encoding: 'utf8', cwd: tempDir, stdio: 'pipe' });
+        expect.unreachable('expected non-zero exit');
       } catch (error) {
-        const err = error as { stdout?: string };
-        if (err.stdout) {
-          expect(err.stdout).toContain('XRECHNUNG');
-        }
+        const err = error as { stderr?: string; status?: number };
+        expect(err.status).not.toBe(0);
+        expect(err.stderr).toContain('lineItems');
+      }
+    });
+
+    it('fails loudly on corrupt history.json', () => {
+      fs.writeFileSync(path.join(clientDir, 'history.json'), 'not-json');
+      const distPath = path.join(process.cwd(), 'dist', 'commands', 'einvoice.js');
+      try {
+        execSync(`node "${distPath}" test-client`, { encoding: 'utf8', cwd: tempDir, stdio: 'pipe' });
+        expect.unreachable('expected non-zero exit');
+      } catch (error) {
+        const err = error as { stderr?: string; status?: number };
+        expect(err.status).not.toBe(0);
+        expect(err.stderr).toContain('Invalid history.json');
       }
     });
   });
