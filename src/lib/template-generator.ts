@@ -54,7 +54,7 @@ export interface TemplateData {
   paymentTerms: string;
   /** Billing-type-specific quantity column header (e.g., "Tage", "Stunden", "Qty") */
   quantityHeader: string;
-  /** Whether to show tax-related rows (false when taxRate is 0) */
+  /** Whether to show subtotal and VAT rows (always true so 0% tax invoices retain those rows) */
   showTax: boolean;
   /** Arbitrary legal/terms text for this client (empty when unset) */
   legalText: string;
@@ -202,7 +202,7 @@ export function contextToTemplateData(ctx: InvoiceContext): TemplateData {
     servicePeriod: ctx.servicePeriod,
     projectRef: ctx.client.projectReference || '',
     lineItems: ctx.lineItems.map(item => ({
-      description: item.description,
+      description: `${item.description}, ${ctx.monthName}`,
       quantity: item.quantity.toString(),
       rate: formatCurrency(item.rate, currency, lang),
       total: formatCurrency(item.total, currency, lang),
@@ -215,7 +215,7 @@ export function contextToTemplateData(ctx: InvoiceContext): TemplateData {
     taxNote,
     paymentTerms,
     quantityHeader,
-    showTax: ctx.taxRate > 0,
+    showTax: true,
     legalText: ctx.client.legalText || '',
     conversionNote: ctx.conversionNote || '',
     translations: {
