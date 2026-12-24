@@ -523,4 +523,38 @@ describe('API invoice endpoints', { sequential: true }, () => {
     expect(formatIds).toContain('xrechnung');
     expect(formatIds).toContain('zugferd');
   });
+
+  it('should return 400 and preserve corrupt history.json without writing documents', async () => {
+    await httpRequest({
+      method: 'PUT',
+      path: `/api/personas/${TEST_PERSONA}/provider`,
+      port: testPort,
+      body: validProvider
+    });
+
+    await httpRequest({
+      method: 'POST',
+      path: `/api/personas/${TEST_PERSONA}/clients`,
+      port: testPort,
+      body: { directoryName: 'corrupt-client', ...validClient }
+    });
+
+    const clientDir = path.join(tempDir, TEST_PERSONA, 'clients', 'corrupt-client');
+    const historyPath = path.join(clientDir, 'history.json');
+    const corrupt = '{not valid json';
+    fs.writeFileSync(historyPath, corrupt);
+
+    const response = await httpRequest({
+      method: 'POST',
+      path: `/api/personas/${TEST_PERSONA}/invoice/generate`,
+      port: testPort,
+      body: { clientName: 'corrupt-client', quantity: 40, generatePdf: false }
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toContain('Invalid history.json');
+    expect(fs.readFileSync(historyPath, 'utf8')).toBe(corrupt);
+    const files = fs.readdirSync(clientDir);
+    expect(files.filter(f => f.endsWith('.docx') || f.endsWith('.pdf'))).toEqual([]);
+  });
 });

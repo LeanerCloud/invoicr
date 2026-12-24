@@ -150,8 +150,8 @@ describe('formatDateToISO', () => {
     expect(formatDateToISO('January 31, 2025', 'en')).toBe('2025-01-31');
   });
 
-  it.each(['2024-02-31', '31.04.2024', '30 Feb 2024', 'Feb 30, 2024'])(
-    'returns invalid calendar date %s unchanged instead of rolling over',
+  it.each(['2024-02-31', '2024-2-31', '2024-4-31', '2024-2-5', '31.04.2024', '30 Feb 2024', 'Feb 30, 2024'])(
+    'returns invalid or unpadded calendar date %s unchanged instead of rolling over',
     input => {
       expect(formatDateToISO(input, 'en')).toBe(input);
     }

@@ -102,6 +102,15 @@ describe('history-manager', () => {
       expect(result.invoices).toHaveLength(2);
       expect(result.invoices[1].invoiceNumber).toBe('AC-002');
     });
+
+    it('should throw and preserve corrupt history.json', () => {
+      const historyPath = path.join(tempDir, 'history.json');
+      const corrupt = '{not valid json';
+      fs.writeFileSync(historyPath, corrupt);
+
+      expect(() => addHistoryEntry(tempDir, sampleEntry)).toThrow(/Invalid history\.json/);
+      expect(fs.readFileSync(historyPath, 'utf8')).toBe(corrupt);
+    });
   });
 
   describe('getLastInvoice', () => {
@@ -269,7 +278,9 @@ describe('history-manager', () => {
       '{"invoices":"nope"}',
       '{"invoices":[null]}',
       '{"invoices":["x"]}',
-      '{"invoices":[{}]}'
+      '{"invoices":[{}]}',
+      '{"invoices":[{"invoiceNumber":""}]}',
+      '{"invoices":[{"invoiceNumber":"   "}]}'
     ])('throws on corrupt or malformed content %s', raw => {
       fs.writeFileSync(path.join(tempDir, 'history.json'), raw);
       expect(() => loadHistoryStrict(tempDir)).toThrow(/Invalid history\.json/);

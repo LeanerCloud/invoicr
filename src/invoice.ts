@@ -11,7 +11,7 @@ import { convertDocxToPdf } from './lib/pdf-converter.js';
 import { validateProvider, validateClient } from './schemas/index.js';
 import { saveToHistory } from './history.js';
 import { canGenerateEInvoice, getDefaultFormat, validateForEInvoice, generateEInvoice, saveEInvoice } from './einvoice/index.js';
-import { getLastInvoice } from './lib/history-manager.js';
+import { loadHistoryStrict } from './lib/history-manager.js';
 import { loadTranslations } from './api/helpers/translations.js';
 import { resolveBankDetails } from './lib/bank-utils.js';
 
@@ -164,7 +164,14 @@ try {
 // Resolve quantity from history if --previous-amount is used
 const outputDir = path.dirname(clientPath);
 if (previousAmount && quantity === 0) {
-  const lastInvoice = getLastInvoice(outputDir);
+  let history;
+  try {
+    history = loadHistoryStrict(outputDir);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : 'Failed to load history.json');
+    process.exit(1);
+  }
+  const lastInvoice = history.invoices[history.invoices.length - 1];
   if (!lastInvoice) {
     console.error(`Error: No previous invoice found for "${clientFolder}". Please specify amount.`);
     process.exit(1);
@@ -303,6 +310,10 @@ runInvoice().catch(err => {
 });
 
 async function runInvoice() {
+  if (!isDryRun) {
+    loadHistoryStrict(outputDir);
+  }
+
   // Apply currency conversion (if configured) before displaying or generating anything
   ctx = await applyCurrencyConversion(ctx);
   currency = ctx.currency;

@@ -14,6 +14,7 @@ import {
   generateDocx,
   generateDocuments,
   detectPdfConverter,
+  loadHistoryStrict,
   addHistoryEntry,
   parseMonthArg,
   getDefaultBillingMonth,
@@ -45,6 +46,13 @@ export function previewInvoice(ctx: ServerContext) {
 
     if (!clientInfo) {
       res.error(`Client '${clientName}' not found`, 404);
+      return;
+    }
+
+    try {
+      loadHistoryStrict(clientInfo.directory);
+    } catch (err) {
+      res.error(err instanceof Error ? err.message : 'Invalid history.json', 400);
       return;
     }
 
@@ -105,6 +113,13 @@ export function generateInvoice(ctx: ServerContext) {
 
     if (!clientInfo) {
       res.error(`Client '${clientName}' not found`, 404);
+      return;
+    }
+
+    try {
+      loadHistoryStrict(clientInfo.directory);
+    } catch (err) {
+      res.error(err instanceof Error ? err.message : 'Invalid history.json', 400);
       return;
     }
 

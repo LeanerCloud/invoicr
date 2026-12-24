@@ -84,6 +84,14 @@ describe('history', () => {
       expect(data.invoices[0].invoiceNumber).toBe('AC-1');
       expect(data.invoices[1].invoiceNumber).toBe('AC-2');
     });
+
+    it('should throw and preserve corrupt history.json', () => {
+      const corrupt = '{not valid json';
+      fs.writeFileSync(historyPath, corrupt);
+
+      expect(() => saveToHistory(testDir, testRecord)).toThrow(/Invalid history\.json/);
+      expect(fs.readFileSync(historyPath, 'utf8')).toBe(corrupt);
+    });
   });
 
   describe('getLastInvoice', () => {

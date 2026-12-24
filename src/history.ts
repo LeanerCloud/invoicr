@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { InvoiceHistoryEntry } from './lib/history-manager.js';
+import { addHistoryEntry, type InvoiceHistoryEntry } from './lib/history-manager.js';
 
 export interface InvoiceRecord extends InvoiceHistoryEntry {
   pdfPath: string;
@@ -37,15 +37,7 @@ export function getHistory(clientDir: string): InvoiceRecord[] {
  * Save a new invoice record to history
  */
 export function saveToHistory(clientDir: string, record: InvoiceRecord): void {
-  const historyPath = getHistoryPath(clientDir);
-  const history = getHistory(clientDir);
-
-  // Append new record
-  history.push(record);
-
-  // Write back to file
-  const data: InvoiceHistory = { invoices: history };
-  fs.writeFileSync(historyPath, JSON.stringify(data, null, 2));
+  addHistoryEntry(clientDir, record);
 }
 
 /**

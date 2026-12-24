@@ -80,8 +80,9 @@ export function loadHistoryStrict(clientDir: string): InvoiceHistory {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new Error(`Invalid history.json in ${clientDir}: entry ${i} must be an object`);
     }
-    if (typeof (entry as { invoiceNumber?: unknown }).invoiceNumber !== 'string') {
-      throw new Error(`Invalid history.json in ${clientDir}: entry ${i} missing string invoiceNumber`);
+    const invoiceNumber = (entry as { invoiceNumber?: unknown }).invoiceNumber;
+    if (typeof invoiceNumber !== 'string' || invoiceNumber.trim().length === 0) {
+      throw new Error(`Invalid history.json in ${clientDir}: entry ${i} missing non-empty string invoiceNumber`);
     }
   }
 
@@ -103,7 +104,7 @@ export function addHistoryEntry(
   clientDir: string,
   entry: InvoiceHistoryEntry
 ): InvoiceHistory {
-  const history = loadHistory(clientDir);
+  const history = loadHistoryStrict(clientDir);
   history.invoices.push(entry);
   saveHistory(clientDir, history);
   return history;

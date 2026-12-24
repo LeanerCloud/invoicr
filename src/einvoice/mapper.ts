@@ -103,7 +103,7 @@ export function formatDateToISO(dateStr: string, _lang: 'de' | 'en'): string {
 
   // Avoid JS Date rollover on invalid ISO/German/English calendar dates
   const trimmed = dateStr.trim();
-  if (/^(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2}(?:,\s*|\s+)\d{4})$/.test(trimmed)) {
+  if (/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2}(?:,\s*|\s+)\d{4})$/.test(trimmed)) {
     return dateStr;
   }
 
