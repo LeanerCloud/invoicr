@@ -35,7 +35,7 @@ const thinBorders = {
   right: { style: BorderStyle.SINGLE, size: 1, color: "CCCCCC" },
 };
 
-function createDefaultTemplate(): Document {
+export function createDefaultTemplate(): Document {
   return new Document({
     styles: {
       default: { document: { run: { font: "Arial", size: 22 } } }
@@ -132,25 +132,27 @@ function createDefaultTemplate(): Document {
           children: [new TextRun("{translations.serviceChargesIntro}")]
         }),
 
-        // Line items header
+        // Line items table (header + repeating row)
         new Table({
           columnWidths: [4800, 1200, 1600, 2000],
           rows: [
             new TableRow({
               children: [
                 new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 4800, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "{translations.description}", bold: true })] })] }),
-                new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 1200, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.quantity}", bold: true })] })] }),
+                new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 1200, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{quantityHeader}", bold: true })] })] }),
                 new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.rate}", bold: true })] })] }),
                 new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.total}", bold: true })] })] })
               ]
+            }),
+            new TableRow({
+              children: [
+                new TableCell({ borders: thinBorders, width: { size: 4800, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun("{#lineItems}{description}")] })] }),
+                new TableCell({ borders: thinBorders, width: { size: 1200, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{quantity}")] })] }),
+                new TableCell({ borders: thinBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{rate}")] })] }),
+                new TableCell({ borders: thinBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{total}{/lineItems}")] })] })
+              ]
             })
           ]
-        }),
-
-        // Line items loop (this will be repeated by docxtemplater)
-        new Paragraph({
-          spacing: { before: 100, after: 100 },
-          children: [new TextRun("{#lineItems}{description} | {quantity} | {rate} | {total}{/lineItems}")]
         }),
 
         // Totals section
@@ -160,7 +162,7 @@ function createDefaultTemplate(): Document {
           rows: [
             new TableRow({
               children: [
-                new TableCell({ borders: noBorders, width: { size: 6000, type: WidthType.DXA }, children: [new Paragraph({ children: [] })] }),
+                new TableCell({ borders: noBorders, width: { size: 6000, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun("{#showTax}")] })] }),
                 new TableCell({ borders: noBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.subtotal}", bold: true })] })] }),
                 new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{subtotal}")] })] })
               ]
@@ -168,8 +170,8 @@ function createDefaultTemplate(): Document {
             new TableRow({
               children: [
                 new TableCell({ borders: noBorders, width: { size: 6000, type: WidthType.DXA }, children: [new Paragraph({ children: [] })] }),
-                new TableCell({ borders: noBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.tax} ({taxRate}%)", bold: true })] })] }),
-                new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{tax}")] })] })
+                new TableCell({ borders: noBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.tax}", bold: true })] })] }),
+                new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{tax}{/showTax}")] })] })
               ]
             }),
             new TableRow({
@@ -192,8 +194,14 @@ function createDefaultTemplate(): Document {
 
         // Payment terms
         new Paragraph({
-          spacing: { after: 300 },
+          spacing: { after: 200 },
           children: [new TextRun({ text: "{paymentTerms}", bold: true })]
+        }),
+
+        // Currency conversion disclosure (optional)
+        new Paragraph({
+          spacing: { after: 200 },
+          children: [new TextRun({ text: "{conversionNote}", italics: true, size: 20 })]
         }),
 
         new Paragraph({
@@ -222,17 +230,25 @@ function createDefaultTemplate(): Document {
         }),
         new Paragraph({
           spacing: { after: 40 },
+          children: [new TextRun({ text: "{#bank.correspondentBic}{translations.correspondentBic} {bank.correspondentBic}{/bank.correspondentBic}", size: 20 })]
+        }),
+        new Paragraph({
+          spacing: { after: 40 },
           children: [new TextRun({ text: "{translations.taxNumber} ", size: 20 }), new TextRun({ text: "{provider.taxNumber}", size: 20 })]
         }),
         new Paragraph({
+          spacing: { after: 200 },
           children: [new TextRun({ text: "{translations.vatId} ", size: 20 }), new TextRun({ text: "{provider.vatId}", size: 20 })]
+        }),
+        new Paragraph({
+          children: [new TextRun({ text: "{legalText}", size: 18 })]
         })
       ]
     }]
   });
 }
 
-function createMinimalTemplate(): Document {
+export function createMinimalTemplate(): Document {
   return new Document({
     styles: {
       default: { document: { run: { font: "Arial", size: 22 } } }
@@ -255,7 +271,7 @@ function createMinimalTemplate(): Document {
           children: [
             new TextRun({ text: "{invoiceNumber}", bold: true }),
             new TextRun({ text: "  |  {invoiceDate}" }),
-            new TextRun({ text: "  |  {translations.dueDate}: {dueDate}" })
+            new TextRun({ text: "  |  {translations.dueDate} {dueDate}" })
           ]
         }),
 
@@ -314,8 +330,14 @@ function createMinimalTemplate(): Document {
 
         // Payment terms (compact)
         new Paragraph({
-          spacing: { after: 200 },
+          spacing: { after: 100 },
           children: [new TextRun({ text: "{paymentTerms}", size: 20 })]
+        }),
+
+        // Currency conversion disclosure (optional)
+        new Paragraph({
+          spacing: { after: 200 },
+          children: [new TextRun({ text: "{conversionNote}", italics: true, size: 18 })]
         }),
 
         new Paragraph({ spacing: { before: 200 }, children: [] }),
@@ -325,23 +347,28 @@ function createMinimalTemplate(): Document {
           spacing: { after: 40 },
           children: [
             new TextRun({ text: "{translations.bankDetails}: ", bold: true, size: 18 }),
-            new TextRun({ text: "{bank.name} | {bank.iban} | {bank.bic}", size: 18 })
+            new TextRun({ text: "{bank.name} | {bank.iban} | {bank.bic}{#bank.correspondentBic} | {translations.correspondentBic} {bank.correspondentBic}{/bank.correspondentBic}", size: 18 })
           ]
         }),
 
         new Paragraph({
+          spacing: { after: 200 },
           children: [
-            new TextRun({ text: "{translations.taxNumber}: ", size: 18 }),
+            new TextRun({ text: "{translations.taxNumber} ", size: 18 }),
             new TextRun({ text: "{provider.taxNumber}", size: 18 }),
-            new TextRun({ text: "  |  {translations.vatId}: {provider.vatId}", size: 18 })
+            new TextRun({ text: "  |  {translations.vatId} {provider.vatId}", size: 18 })
           ]
+        }),
+
+        new Paragraph({
+          children: [new TextRun({ text: "{legalText}", size: 16 })]
         })
       ]
     }]
   });
 }
 
-function createDetailedTemplate(): Document {
+export function createDetailedTemplate(): Document {
   return new Document({
     styles: {
       default: { document: { run: { font: "Arial", size: 22 } } }
@@ -375,8 +402,8 @@ function createDetailedTemplate(): Document {
                     new Paragraph({ spacing: { after: 40 }, children: [new TextRun("{provider.address.country}")] }),
                     new Paragraph({ spacing: { after: 40 }, children: [new TextRun("Tel: {provider.phone}")] }),
                     new Paragraph({ spacing: { after: 40 }, children: [new TextRun("E-Mail: {provider.email}")] }),
-                    new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: "{translations.taxNumber}: ", size: 20 }), new TextRun({ text: "{provider.taxNumber}", size: 20 })] }),
-                    new Paragraph({ children: [new TextRun({ text: "{translations.vatId}: ", size: 20 }), new TextRun({ text: "{provider.vatId}", size: 20 })] })
+                    new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: "{translations.taxNumber} ", size: 20 }), new TextRun({ text: "{provider.taxNumber}", size: 20 })] }),
+                    new Paragraph({ children: [new TextRun({ text: "{translations.vatId} ", size: 20 }), new TextRun({ text: "{provider.vatId}", size: 20 })] })
                   ]
                 }),
                 new TableCell({
@@ -442,10 +469,27 @@ function createDetailedTemplate(): Document {
           children: [new TextRun({ text: "{translations.serviceChargesIntro}", size: 22 })]
         }),
 
-        // Line items
-        new Paragraph({
-          spacing: { before: 100, after: 100 },
-          children: [new TextRun("{#lineItems}{description} | Qty: {quantity} | Rate: {rate} | Total: {total}{/lineItems}")]
+        // Line items table (header + repeating row)
+        new Table({
+          columnWidths: [4800, 1200, 1600, 2000],
+          rows: [
+            new TableRow({
+              children: [
+                new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 4800, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "{translations.description}", bold: true })] })] }),
+                new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 1200, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{quantityHeader}", bold: true })] })] }),
+                new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.rate}", bold: true })] })] }),
+                new TableCell({ borders: thinBorders, shading: { fill: "F5F5F5" }, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.total}", bold: true })] })] })
+              ]
+            }),
+            new TableRow({
+              children: [
+                new TableCell({ borders: thinBorders, width: { size: 4800, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun("{#lineItems}{description}")] })] }),
+                new TableCell({ borders: thinBorders, width: { size: 1200, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{quantity}")] })] }),
+                new TableCell({ borders: thinBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{rate}")] })] }),
+                new TableCell({ borders: thinBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{total}{/lineItems}")] })] })
+              ]
+            })
+          ]
         }),
 
         new Paragraph({ spacing: { before: 200 }, children: [] }),
@@ -456,7 +500,7 @@ function createDetailedTemplate(): Document {
           rows: [
             new TableRow({
               children: [
-                new TableCell({ borders: noBorders, width: { size: 6000, type: WidthType.DXA }, children: [new Paragraph({ children: [] })] }),
+                new TableCell({ borders: noBorders, width: { size: 6000, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun("{#showTax}")] })] }),
                 new TableCell({ borders: noBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.subtotal}", bold: true })] })] }),
                 new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{subtotal}")] })] })
               ]
@@ -464,8 +508,8 @@ function createDetailedTemplate(): Document {
             new TableRow({
               children: [
                 new TableCell({ borders: noBorders, width: { size: 6000, type: WidthType.DXA }, children: [new Paragraph({ children: [] })] }),
-                new TableCell({ borders: noBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.tax} ({taxRate}%)", bold: true })] })] }),
-                new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{tax}")] })] })
+                new TableCell({ borders: noBorders, width: { size: 1600, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: "{translations.tax}", bold: true })] })] }),
+                new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("{tax}{/showTax}")] })] })
               ]
             }),
             new TableRow({
@@ -490,6 +534,12 @@ function createDetailedTemplate(): Document {
         new Paragraph({
           spacing: { after: 200 },
           children: [new TextRun({ text: "{paymentTerms}", bold: true, size: 24 })]
+        }),
+
+        // Currency conversion disclosure (optional)
+        new Paragraph({
+          spacing: { after: 200 },
+          children: [new TextRun({ text: "{conversionNote}", italics: true, size: 20 })]
         }),
 
         // Payment instructions box
@@ -521,6 +571,12 @@ function createDetailedTemplate(): Document {
             }),
             new TableRow({
               children: [
+                new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "{#bank.correspondentBic}{translations.correspondentBic}", bold: true })] })] }),
+                new TableCell({ borders: noBorders, width: { size: 7600, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun("{bank.correspondentBic}{/bank.correspondentBic}")] })] })
+              ]
+            }),
+            new TableRow({
+              children: [
                 new TableCell({ borders: noBorders, width: { size: 2000, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "{translations.reference}", bold: true })] })] }),
                 new TableCell({ borders: noBorders, width: { size: 7600, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "{invoiceNumber}", bold: true })] })] })
               ]
@@ -534,6 +590,10 @@ function createDetailedTemplate(): Document {
         new Paragraph({
           spacing: { after: 200 },
           children: [new TextRun({ text: "{translations.thankYou}", italics: true })]
+        }),
+
+        new Paragraph({
+          children: [new TextRun({ text: "{legalText}", size: 18 })]
         })
       ]
     }]
@@ -566,9 +626,15 @@ async function main() {
   console.log('  - {client.name}, {client.address.street}, {client.address.city}');
   console.log('  - {invoiceNumber}, {invoiceDate}, {dueDate}, {servicePeriod}, {projectRef}');
   console.log('  - {#lineItems}...{/lineItems} - loop for line items');
+  console.log('  - {quantityHeader} - billing-type-specific column header');
+  console.log('  - {#showTax}...{/showTax} - subtotal and tax rows');
   console.log('  - {subtotal}, {tax}, {taxRate}, {totalAmount}');
-  console.log('  - {bank.name}, {bank.iban}, {bank.bic}');
+  console.log('  - {conversionNote}, {legalText}');
+  console.log('  - {bank.name}, {bank.iban}, {bank.bic}, {bank.correspondentBic}');
   console.log('  - {translations.*} - all translation keys');
 }
 
-main().catch(console.error);
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch(console.error);
+}
