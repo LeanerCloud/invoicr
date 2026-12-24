@@ -9,20 +9,59 @@ import type { ApiRequest, ApiResponse, ServerContext } from '../types.js';
 import {
   loadProvider,
   getClientInfo,
-  buildInvoiceContext,
   buildHistoricalInvoiceContext,
   HistoricalInvoiceDataError,
-  getDefaultBillingMonth,
   loadHistoryStrict,
   matchHistoryEntryByPdf,
-  findHistoryEntryByPdf,
   sendInvoiceEmails,
   type ClientInfo,
   type GeneratedInvoiceInfo,
-  type InvoiceContext
+  type InvoiceContext,
+  type Provider
 } from '../../lib/index.js';
 import { createEmail } from '../../email.js';
 import { loadTranslations } from '../helpers/translations.js';
+
+type HistoricalResolution =
+  | { ok: true; context: InvoiceContext }
+  | { ok: false; status: 400 | 404; error: string };
+
+function resolveHistoricalInvoice(
+  provider: Provider,
+  clientInfo: ClientInfo,
+  pdfPath: string
+): HistoricalResolution {
+  let history;
+  try {
+    history = loadHistoryStrict(clientInfo.directory);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 400,
+      error: err instanceof Error ? err.message : 'Invalid history.json'
+    };
+  }
+
+  const entry = matchHistoryEntryByPdf(history.invoices, pdfPath);
+  if (!entry) {
+    return {
+      ok: false,
+      status: 404,
+      error: `No history entry found for PDF '${path.basename(pdfPath)}'`
+    };
+  }
+
+  const translations = loadTranslations(clientInfo.client.language);
+  try {
+    const context = buildHistoricalInvoiceContext(provider, clientInfo.client, translations, entry);
+    return { ok: true, context };
+  } catch (err) {
+    if (err instanceof HistoricalInvoiceDataError) {
+      return { ok: false, status: 400, error: err.message };
+    }
+    throw err;
+  }
+}
 
 export function openFile() {
   return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
@@ -79,38 +118,14 @@ export function emailInvoice(ctx: ServerContext) {
       return;
     }
 
-    // Look up invoice in history strictly so corrupt or incomplete records fail loudly
-    let history;
-    try {
-      history = loadHistoryStrict(clientInfo.directory);
-    } catch (err) {
-      res.error(err instanceof Error ? err.message : 'Invalid history.json', 400);
+    const resolved = resolveHistoricalInvoice(provider, clientInfo, pdfPath);
+    if (!resolved.ok) {
+      res.error(resolved.error, resolved.status);
       return;
     }
-    const historicalInvoice = matchHistoryEntryByPdf(history.invoices, pdfPath);
-
-    const translations = loadTranslations(clientInfo.client.language);
-    let context: InvoiceContext;
-    if (historicalInvoice) {
-      try {
-        context = buildHistoricalInvoiceContext(provider, clientInfo.client, translations, historicalInvoice);
-      } catch (err) {
-        if (err instanceof HistoricalInvoiceDataError) {
-          res.error(err.message, 400);
-          return;
-        }
-        throw err;
-      }
-    } else {
-      context = buildInvoiceContext(provider, clientInfo.client, translations, {
-        quantity: 1,
-        billingMonth: getDefaultBillingMonth()
-      });
-      context.invoiceNumber = path.basename(pdfPath, '.pdf');
-    }
 
     try {
-      createEmail(context, attachments, testMode);
+      createEmail(resolved.context, attachments, testMode);
       res.json({ success: true, message: 'Email draft created in Mail.app' });
     } catch (err) {
       res.error('Failed to create email draft', 500);
@@ -164,17 +179,23 @@ export function batchEmailInvoices(ctx: ServerContext) {
 
       clientInfos.set(clientName, clientInfo);
 
-      // Resolve accurate invoice data from history (falls back to the filename).
-      const entry = findHistoryEntryByPdf(clientInfo.directory, pdfPath);
+      const resolved = resolveHistoricalInvoice(provider, clientInfo, pdfPath);
+      if (!resolved.ok) {
+        res.error(resolved.error, resolved.status);
+        return;
+      }
+
+      const { context } = resolved;
       emailInvoices.push({
         clientName,
         clientDisplayName: clientInfo.client.name,
-        invoiceNumber: entry?.invoiceNumber || path.basename(pdfPath, '.pdf'),
-        monthName: entry?.month || 'Unknown',
-        totalAmount: entry?.totalAmount ?? 0,
-        currency: entry?.currency || clientInfo.client.service.currency,
+        invoiceNumber: context.invoiceNumber,
+        monthName: context.monthName,
+        totalAmount: context.totalAmount,
+        currency: context.currency,
         pdfPath,
-        eInvoicePath: eInvoicePath && fs.existsSync(eInvoicePath) ? eInvoicePath : undefined
+        eInvoicePath: eInvoicePath && fs.existsSync(eInvoicePath) ? eInvoicePath : undefined,
+        context
       });
     }
 

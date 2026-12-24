@@ -3,7 +3,7 @@
  * Groups clients by their email recipient for batch email sending
  */
 
-import { Client } from '../types.js';
+import { Client, InvoiceContext } from '../types.js';
 import { ClientInfo } from './config-manager.js';
 
 /**
@@ -61,6 +61,7 @@ export interface GeneratedInvoiceInfo {
   currency: string;
   pdfPath: string;
   eInvoicePath?: string;
+  context?: InvoiceContext;
 }
 
 /**

@@ -6,8 +6,6 @@
  */
 import { Provider } from '../types.js';
 import { ClientInfo } from './config-manager.js';
-import { buildInvoiceContext } from './invoice-builder.js';
-import { loadTranslations } from '../api/helpers/translations.js';
 import { createEmail, createBatchEmail, BatchInvoiceInfo } from '../email.js';
 import { GeneratedInvoiceInfo, groupInvoicesByEmail, getPrimaryEmail } from './email-grouper.js';
 
@@ -39,28 +37,18 @@ export interface SendInvoiceEmailsResult {
  */
 function sendSingle(
   invoice: GeneratedInvoiceInfo,
-  clientInfo: ClientInfo,
-  provider: Provider,
   isTestMode: boolean
 ): boolean {
-  const translations = loadTranslations(clientInfo.client.language);
-  const context = buildInvoiceContext(provider, clientInfo.client, translations, {
-    quantity: 1,
-    billingMonth: new Date(),
-  });
-
-  // Override with the actual invoice's recorded data
-  context.invoiceNumber = invoice.invoiceNumber;
-  context.monthName = invoice.monthName;
-  context.totalAmount = invoice.totalAmount;
-  context.currency = (invoice.currency as 'EUR' | 'USD') || context.currency;
+  if (!invoice.context) {
+    throw new Error(`Missing invoice context for ${invoice.invoiceNumber}`);
+  }
 
   const attachments = [invoice.pdfPath];
   if (invoice.eInvoicePath) {
     attachments.push(invoice.eInvoicePath);
   }
 
-  return createEmail(context, attachments, isTestMode);
+  return createEmail(invoice.context, attachments, isTestMode);
 }
 
 /**
@@ -99,8 +87,9 @@ export function sendInvoiceEmails(
     }
     let success = false;
     try {
-      success = sendSingle(invoice, clientInfo, provider, isTestMode);
-    } catch {
+      success = sendSingle(invoice, isTestMode);
+    } catch (err) {
+      console.error(`✗ ${err instanceof Error ? err.message : String(err)}`);
       success = false;
     }
     if (success) {
@@ -155,7 +144,8 @@ export function sendInvoiceEmails(
     let success = false;
     try {
       success = createBatchEmail(batchInfos, provider, isTestMode);
-    } catch {
+    } catch (err) {
+      console.error(`✗ ${err instanceof Error ? err.message : String(err)}`);
       success = false;
     }
     if (success) {

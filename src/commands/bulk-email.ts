@@ -11,7 +11,8 @@ import {
   getDefaultPaths,
   getClientInfo,
   loadProvider,
-  loadHistory,
+  loadHistoryStrict,
+  buildHistoricalInvoiceContext,
   findInvoiceAttachments,
   sendInvoiceEmails,
   parseClientInvoiceSpec,
@@ -20,8 +21,10 @@ import {
   groupInvoicesByEmail,
   type ClientInfo,
   type GeneratedInvoiceInfo,
+  type InvoiceContext,
   type Provider
 } from '../lib/index.js';
+import { loadTranslations } from '../api/helpers/translations.js';
 
 const args = process.argv.slice(2);
 
@@ -96,7 +99,14 @@ for (const spec of specs) {
     continue;
   }
 
-  const history = loadHistory(clientInfo.directory);
+  let history;
+  try {
+    history = loadHistoryStrict(clientInfo.directory);
+  } catch (err) {
+    console.error(`✗ ${spec.client}: ${err instanceof Error ? err.message : String(err)}`);
+    hadError = true;
+    continue;
+  }
   const selection = selectInvoice(history.invoices, {
     invoiceNumber: spec.invoiceNumber,
     monthName
@@ -121,16 +131,31 @@ for (const spec of specs) {
     continue;
   }
 
+  let context: InvoiceContext;
+  try {
+    context = buildHistoricalInvoiceContext(
+      provider,
+      clientInfo.client,
+      loadTranslations(clientInfo.client.language),
+      entry
+    );
+  } catch (err) {
+    console.error(`✗ ${spec.client}: ${err instanceof Error ? err.message : String(err)}`);
+    hadError = true;
+    continue;
+  }
+
   clientInfos.set(spec.client, clientInfo);
   invoices.push({
     clientName: spec.client,
     clientDisplayName: clientInfo.client.name,
-    invoiceNumber: entry.invoiceNumber,
-    monthName: entry.month,
-    totalAmount: entry.totalAmount,
-    currency: entry.currency,
+    invoiceNumber: context.invoiceNumber,
+    monthName: context.monthName,
+    totalAmount: context.totalAmount,
+    currency: context.currency,
     pdfPath,
-    eInvoicePath
+    eInvoicePath,
+    context
   });
 }
 

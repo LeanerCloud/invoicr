@@ -17,10 +17,15 @@ import {
   getDefaultPaths,
   getClientInfo,
   loadProvider,
+  loadHistoryStrict,
+  buildHistoricalInvoiceContext,
   sendInvoiceEmails,
   type ClientInfo,
-  type GeneratedInvoiceInfo
+  type GeneratedInvoiceInfo,
+  type InvoiceContext,
+  type InvoiceHistoryEntry
 } from '../lib/index.js';
+import { loadTranslations } from '../api/helpers/translations.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -169,12 +174,9 @@ const invoicrPath = path.join(__dirname, '..', 'invoice.js');
 // Track generated invoices for batch email
 interface GeneratedInvoice {
   clientName: string;
+  entry: InvoiceHistoryEntry;
   pdfPath: string;
   eInvoicePath?: string;
-  invoiceNumber: string;
-  monthName: string;
-  totalAmount: number;
-  currency: string;
 }
 const generatedInvoices: GeneratedInvoice[] = [];
 
@@ -207,26 +209,25 @@ for (let i = 0; i < config.invoices.length; i++) {
       const clientInfo = getClientInfo(paths.clients, inv.client);
 
       if (clientInfo) {
-        // Look up the invoice from history to get accurate data
-        const historyPath = path.join(clientInfo.directory, 'history.json');
-        if (fs.existsSync(historyPath)) {
-          try {
-            const history = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
-            const lastInvoice = history.invoices?.[history.invoices.length - 1];
-            if (lastInvoice) {
-              generatedInvoices.push({
-                clientName: inv.client,
-                pdfPath: lastInvoice.pdfPath,
-                invoiceNumber: lastInvoice.invoiceNumber,
-                monthName: lastInvoice.month,
-                totalAmount: lastInvoice.totalAmount,
-                currency: lastInvoice.currency || clientInfo.client.service.currency
-              });
-            }
-          } catch {
-            // History parsing failed, skip this invoice for batch email
-            console.error(`  Warning: Could not load history for ${inv.client}`);
+        try {
+          const history = loadHistoryStrict(clientInfo.directory);
+          const lastInvoice = history.invoices[history.invoices.length - 1];
+          if (!lastInvoice) {
+            console.error(`  Error: No history entry found for ${inv.client}`);
+            errorCount++;
+          } else if (!lastInvoice.pdfPath) {
+            console.error(`  Error: Missing pdfPath in history entry ${lastInvoice.invoiceNumber} for ${inv.client}`);
+            errorCount++;
+          } else {
+            generatedInvoices.push({
+              clientName: inv.client,
+              entry: lastInvoice,
+              pdfPath: lastInvoice.pdfPath
+            });
           }
+        } catch (err) {
+          console.error(`  Error: ${err instanceof Error ? err.message : `Could not load history for ${inv.client}`}`);
+          errorCount++;
         }
       }
     }
@@ -243,6 +244,9 @@ for (let i = 0; i < config.invoices.length; i++) {
 console.log(buildSummaryOutput(successCount, errorCount, isDryRun));
 
 // Send batch emails if enabled
+let emailError = 0;
+let contextErrors = 0;
+
 if (useBatchEmail && generatedInvoices.length > 0) {
   console.log('\n=== Sending Batch Emails ===\n');
 
@@ -263,27 +267,51 @@ if (useBatchEmail && generatedInvoices.length > 0) {
       clientInfos.set(invoice.clientName, info);
     }
 
+    let context: InvoiceContext;
+    try {
+      context = buildHistoricalInvoiceContext(
+        provider,
+        clientInfo.client,
+        loadTranslations(clientInfo.client.language),
+        invoice.entry
+      );
+    } catch (err) {
+      console.error(`✗ ${invoice.clientName}: ${err instanceof Error ? err.message : String(err)}`);
+      contextErrors++;
+      continue;
+    }
+
     emailInvoices.push({
       clientName: invoice.clientName,
       clientDisplayName: clientInfo.client.name,
-      invoiceNumber: invoice.invoiceNumber,
-      monthName: invoice.monthName,
-      totalAmount: invoice.totalAmount,
-      currency: invoice.currency,
+      invoiceNumber: context.invoiceNumber,
+      monthName: context.monthName,
+      totalAmount: context.totalAmount,
+      currency: context.currency,
       pdfPath: invoice.pdfPath,
-      eInvoicePath: invoice.eInvoicePath
+      eInvoicePath: invoice.eInvoicePath,
+      context
     });
   }
 
-  const { emailSuccess, emailError } = sendInvoiceEmails(
-    emailInvoices,
-    provider,
-    [...clientInfos.values()],
-    { isTestMode }
-  );
+  let emailSuccess = 0;
+  if (emailInvoices.length > 0) {
+    const result = sendInvoiceEmails(
+      emailInvoices,
+      provider,
+      [...clientInfos.values()],
+      { isTestMode }
+    );
+    emailSuccess = result.emailSuccess;
+    emailError = result.emailError;
+  }
 
-  console.log(`\nEmail summary: ${emailSuccess} sent, ${emailError} failed`);
+  console.log(`\nEmail summary: ${emailSuccess} sent, ${emailError + contextErrors} failed`);
   if (isTestMode) {
     console.log('(test mode - emails sent to provider)');
   }
+}
+
+if (errorCount > 0 || emailError > 0 || contextErrors > 0) {
+  process.exit(1);
 }
