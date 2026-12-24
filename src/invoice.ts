@@ -350,18 +350,16 @@ async function runInvoice() {
     lineItems.forEach((item, index) => {
       const unitLabel = item.billingType === 'hourly' ? 'hour(s)' : item.billingType === 'daily' ? 'day(s)' : '';
       if (item.billingType === 'fixed') {
-        console.log(`  ${index + 1}. ${item.description}: ${formatCurrency(item.total, currency, lang)}`);
+        console.log(`  ${index + 1}. ${item.description}, ${monthName}: ${formatCurrency(item.total, currency, lang)}`);
       } else {
-        console.log(`  ${index + 1}. ${item.description}: ${item.quantity} ${unitLabel} × ${formatCurrency(item.rate, currency, lang)} = ${formatCurrency(item.total, currency, lang)}`);
+        console.log(`  ${index + 1}. ${item.description}, ${monthName}: ${item.quantity} ${unitLabel} × ${formatCurrency(item.rate, currency, lang)} = ${formatCurrency(item.total, currency, lang)}`);
       }
     });
     console.log('');
 
     // Show totals
-    if (taxRate > 0) {
-      console.log(`Subtotal:       ${formatCurrency(subtotal, currency, lang)}`);
-      console.log(`Tax (${(taxRate * 100).toFixed(0)}%):       ${formatCurrency(taxAmount, currency, lang)}`);
-    }
+    console.log(`Subtotal:       ${formatCurrency(subtotal, currency, lang)}`);
+    console.log(`Tax (${(taxRate * 100).toFixed(0)}%):       ${formatCurrency(taxAmount, currency, lang)}`);
     console.log(`Total Amount:   ${formatCurrency(totalAmount, currency, lang)}`);
     console.log('');
     console.log(`Output DOCX:    ${docxPath}`);

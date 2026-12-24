@@ -346,12 +346,12 @@ export function InvoiceForm({ persona, clientName, onBack }: InvoiceFormProps) {
               <span className="text-gray-500">Subtotal:</span>
               <span className="ml-2">{currencySymbol}{preview.subtotal.toFixed(2)}</span>
             </div>
-            {preview.taxAmount > 0 && (
-              <div>
-                <span className="text-gray-500">Tax:</span>
-                <span className="ml-2">{currencySymbol}{preview.taxAmount.toFixed(2)}</span>
-              </div>
-            )}
+            <div>
+              <span className="text-gray-500">
+                Tax{preview.taxRate !== undefined ? ` (${Math.round(preview.taxRate * 100)}%)` : ''}:
+              </span>
+              <span className="ml-2">{currencySymbol}{preview.taxAmount.toFixed(2)}</span>
+            </div>
             <div className="col-span-2 pt-2 border-t border-gray-200">
               <span className="text-gray-700 font-medium">Total:</span>
               <span className="ml-2 text-xl font-semibold text-primary-600">

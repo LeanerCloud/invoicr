@@ -93,6 +93,7 @@ export interface InvoiceContext {
   quantity: number;
   rate: number;
   subtotal: number;
+  taxRate?: number;
   taxAmount: number;
   totalAmount: number;
   currency: string;
