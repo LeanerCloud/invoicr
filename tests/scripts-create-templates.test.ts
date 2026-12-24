@@ -53,7 +53,7 @@ describe('create-templates script', () => {
   async function renderTemplate(
     name: keyof typeof builders,
     options: { correspondentBic?: string; showTax?: boolean } = {}
-  ): Promise<{ text: string; monthName: string; conversionNote: string }> {
+  ): Promise<{ text: string; rowCount: number; monthName: string; conversionNote: string }> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'invoicr-create-tpl-'));
     tempDirs.push(dir);
     const tplPath = path.join(dir, `${name}.docx`);
@@ -63,8 +63,15 @@ describe('create-templates script', () => {
     const provider: Provider = options.correspondentBic
       ? { ...baseProvider, bank: { ...baseProvider.bank!, correspondentBic: options.correspondentBic } }
       : baseProvider;
-    const ctx = buildInvoiceContext(provider, baseClient, loadTranslations('en'), { quantity: 40 });
-    ctx.conversionNote = 'Converted: 4000.00 USD = 3600.00 EUR (rate: 1 USD = 0.9000 EUR, as of 2024-03-15).';
+    const clientWithTwoLines: Client = {
+      ...baseClient,
+      lineItems: [
+        { description: 'Consulting Services', quantity: 20, rate: 100, billingType: 'hourly' },
+        { description: 'Architecture Review', quantity: 10, rate: 150, billingType: 'hourly' }
+      ]
+    };
+    const ctx = buildInvoiceContext(provider, clientWithTwoLines, loadTranslations('en'), { quantity: 30 });
+    ctx.conversionNote = 'Converted: 3500.00 USD = 3150.00 EUR (rate: 1 USD = 0.9000 EUR, as of 2024-03-15).';
 
     const data = contextToTemplateData(ctx);
     if (options.showTax !== undefined) {
@@ -75,6 +82,7 @@ describe('create-templates script', () => {
     const rawXml = new PizZip(outBuf).file('word/document.xml')!.asText();
     return {
       text: rawXml.replace(/<[^>]+>/g, ''),
+      rowCount: (rawXml.match(/<w:tr\b/g) || []).length,
       monthName: ctx.monthName,
       conversionNote: ctx.conversionNote
     };
@@ -96,6 +104,7 @@ describe('create-templates script', () => {
       expect(withBic.text).not.toContain('::');
       expect(withBic.text).not.toContain('VAT (0%) (0%)');
       expect(withBic.text).toContain(`Consulting Services, ${withBic.monthName}`);
+      expect(withBic.text).toContain(`Architecture Review, ${withBic.monthName}`);
       expect(withBic.text).toContain('German Tax Number:');
       expect(withBic.text).toContain('Payment due in full.');
       expect(withBic.text).toContain(withBic.conversionNote);
@@ -117,11 +126,13 @@ describe('create-templates script', () => {
   it.each(['default', 'detailed'] as const)(
     'omits subtotal and VAT rows cleanly when showTax is false in %s template',
     async (name) => {
-      const rendered = await renderTemplate(name, { showTax: false });
-      expect(rendered.text).not.toContain('{#showTax}');
-      expect(rendered.text).not.toContain('{/showTax}');
-      expect(rendered.text).not.toContain('Subtotal');
-      expect(rendered.text).not.toContain('VAT (0%)');
+      const shown = await renderTemplate(name, { showTax: true });
+      const hidden = await renderTemplate(name, { showTax: false });
+      expect(hidden.text).not.toContain('{#showTax}');
+      expect(hidden.text).not.toContain('{/showTax}');
+      expect(hidden.text).not.toContain('Subtotal');
+      expect(hidden.text).not.toContain('VAT (0%)');
+      expect(hidden.rowCount).toBe(shown.rowCount - 2);
     }
   );
 });

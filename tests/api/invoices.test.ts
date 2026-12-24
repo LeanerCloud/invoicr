@@ -554,6 +554,8 @@ describe('API invoice endpoints', { sequential: true }, () => {
     expect(response.status).toBe(400);
     expect(response.body.error).toContain('Invalid history.json');
     expect(fs.readFileSync(historyPath, 'utf8')).toBe(corrupt);
+    const savedClient = JSON.parse(fs.readFileSync(path.join(clientDir, 'customer_data.json'), 'utf8'));
+    expect(savedClient.nextInvoiceNumber).toBe(validClient.nextInvoiceNumber);
     const files = fs.readdirSync(clientDir);
     expect(files.filter(f => f.endsWith('.docx') || f.endsWith('.pdf'))).toEqual([]);
   });

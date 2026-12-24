@@ -49,13 +49,6 @@ export function previewInvoice(ctx: ServerContext) {
       return;
     }
 
-    try {
-      loadHistoryStrict(clientInfo.directory);
-    } catch (err) {
-      res.error(err instanceof Error ? err.message : 'Invalid history.json', 400);
-      return;
-    }
-
     const translations = loadTranslations(clientInfo.client.language);
 
     // Build invoice context

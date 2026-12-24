@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import {
   validateBulkConfig,
   buildInvoiceArgs,
@@ -6,8 +9,10 @@ import {
   formatProgress,
   buildSummaryOutput,
   parseCliArgs,
+  resolveQuantityFromHistory,
   BulkInvoice
 } from '../src/commands/bulk-utils.js';
+import { validClient } from './api/test-utils.js';
 
 describe('validateBulkConfig', () => {
   it('should validate correct config', () => {
@@ -345,6 +350,31 @@ describe('parseCliArgs', () => {
     expect('config' in result).toBe(true);
     if ('config' in result) {
       expect(result.config.invoices.length).toBe(1);
+    }
+  });
+});
+
+describe('resolveQuantityFromHistory', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    while (dirs.length > 0) {
+      fs.rmSync(dirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  it('returns an explicit error on corrupt history.json instead of claiming no previous invoice', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'invoicr-bulk-utils-'));
+    dirs.push(tempDir);
+    const clientDir = path.join(tempDir, 'acme');
+    fs.mkdirSync(clientDir, { recursive: true });
+    fs.writeFileSync(path.join(clientDir, 'customer_data.json'), JSON.stringify(validClient));
+    fs.writeFileSync(path.join(clientDir, 'history.json'), '{not valid json');
+
+    const result = resolveQuantityFromHistory({ client: 'acme' }, tempDir);
+    expect('error' in result).toBe(true);
+    if ('error' in result) {
+      expect(result.error).toMatch(/Invalid history\.json/);
     }
   });
 });

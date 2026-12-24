@@ -110,6 +110,7 @@ describe('sendInvoiceEmails', () => {
     expect(createEmail).not.toHaveBeenCalled();
     // Batch email got both invoices
     expect(createBatchEmail.mock.calls[0][0]).toHaveLength(2);
+    expect(createBatchEmail.mock.calls[0][0][0].client.email?.to).toEqual([shared]);
     expect(result).toMatchObject({ emailSuccess: 1, emailError: 0 });
     expect(result.groups).toEqual([
       { email: shared, invoiceNumbers: ['A-1', 'B-1'], mode: 'batch', success: true },
@@ -192,6 +193,25 @@ describe('sendInvoiceEmails', () => {
     expect(createEmail).not.toHaveBeenCalled();
     expect(result).toMatchObject({ emailSuccess: 0, emailError: 1 });
     expect(result.groups[0]).toMatchObject({ mode: 'single', success: false });
+  });
+
+  it('fails loudly without calling createBatchEmail when any batch invoice lacks context', () => {
+    const shared = 'shared@example.com';
+    const clients = [
+      makeClientInfo('a', makeClient('Client A', shared)),
+      makeClientInfo('b', makeClient('Client B', shared)),
+    ];
+    const invA = makeInvoice('a', 'A-1');
+    const invB = makeInvoice('b', 'B-1');
+    delete invB.context;
+
+    const result = sendInvoiceEmails([invA, invB], provider, clients);
+
+    expect(createBatchEmail).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ emailSuccess: 0, emailError: 1 });
+    expect(result.groups).toEqual([
+      { email: shared, invoiceNumbers: ['A-1', 'B-1'], mode: 'batch', success: false },
+    ]);
   });
 
   it('records a failure when a single email draft cannot be created', () => {

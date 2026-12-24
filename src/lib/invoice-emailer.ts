@@ -127,18 +127,30 @@ export function sendInvoiceEmails(
     }
 
     const batchInfos: BatchInvoiceInfo[] = [];
+    let missingBatchContext: string | undefined;
     for (const invoice of groupInvoices) {
       const clientInfo = clientMap.get(invoice.clientName);
       if (!clientInfo) continue;
+      if (!invoice.context) {
+        missingBatchContext = `Missing invoice context for ${invoice.invoiceNumber}`;
+        break;
+      }
       batchInfos.push({
         client: clientInfo.client,
-        invoiceNumber: invoice.invoiceNumber,
-        monthName: invoice.monthName,
-        totalAmount: invoice.totalAmount,
-        currency: invoice.currency,
+        invoiceNumber: invoice.context.invoiceNumber,
+        monthName: invoice.context.monthName,
+        totalAmount: invoice.context.totalAmount,
+        currency: invoice.context.currency,
         pdfPath: invoice.pdfPath,
         eInvoicePath: invoice.eInvoicePath,
       });
+    }
+
+    if (missingBatchContext) {
+      console.error(`✗ ${missingBatchContext}`);
+      console.error(`✗ Failed to create batch email for ${email}`);
+      record({ email, invoiceNumbers: groupInvoices.map(i => i.invoiceNumber), mode: 'batch', success: false });
+      continue;
     }
 
     let success = false;

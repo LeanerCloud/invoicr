@@ -200,24 +200,30 @@ for (let i = 0; i < config.invoices.length; i++) {
 
   try {
     execSync(cmd, { stdio: 'inherit', cwd: process.cwd() });
-    successCount++;
 
+    let tracked = true;
     // Track generated invoice for batch email
     if (useBatchEmail && inv.email) {
       // Load client info to get paths
       const paths = getDefaultPaths();
       const clientInfo = getClientInfo(paths.clients, inv.client);
 
-      if (clientInfo) {
+      if (!clientInfo) {
+        console.error(`  Error: Client config not found for ${inv.client}`);
+        errorCount++;
+        tracked = false;
+      } else {
         try {
           const history = loadHistoryStrict(clientInfo.directory);
           const lastInvoice = history.invoices[history.invoices.length - 1];
           if (!lastInvoice) {
             console.error(`  Error: No history entry found for ${inv.client}`);
             errorCount++;
+            tracked = false;
           } else if (!lastInvoice.pdfPath) {
             console.error(`  Error: Missing pdfPath in history entry ${lastInvoice.invoiceNumber} for ${inv.client}`);
             errorCount++;
+            tracked = false;
           } else {
             generatedInvoices.push({
               clientName: inv.client,
@@ -228,8 +234,13 @@ for (let i = 0; i < config.invoices.length; i++) {
         } catch (err) {
           console.error(`  Error: ${err instanceof Error ? err.message : `Could not load history for ${inv.client}`}`);
           errorCount++;
+          tracked = false;
         }
       }
+    }
+
+    if (tracked) {
+      successCount++;
     }
 
     console.log('');
@@ -262,7 +273,11 @@ if (useBatchEmail && generatedInvoices.length > 0) {
     let clientInfo = clientInfos.get(invoice.clientName);
     if (!clientInfo) {
       const info = getClientInfo(paths.clients, invoice.clientName);
-      if (!info) continue;
+      if (!info) {
+        console.error(`✗ ${invoice.clientName}: client not found`);
+        contextErrors++;
+        continue;
+      }
       clientInfo = info;
       clientInfos.set(invoice.clientName, info);
     }

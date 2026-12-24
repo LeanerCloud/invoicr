@@ -104,6 +104,9 @@ export function addHistoryEntry(
   clientDir: string,
   entry: InvoiceHistoryEntry
 ): InvoiceHistory {
+  if (typeof entry.invoiceNumber !== 'string' || entry.invoiceNumber.trim().length === 0) {
+    throw new Error(`Invalid history entry in ${clientDir}: missing non-empty string invoiceNumber`);
+  }
   const history = loadHistoryStrict(clientDir);
   history.invoices.push(entry);
   saveHistory(clientDir, history);

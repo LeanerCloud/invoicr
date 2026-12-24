@@ -111,6 +111,11 @@ describe('history-manager', () => {
       expect(() => addHistoryEntry(tempDir, sampleEntry)).toThrow(/Invalid history\.json/);
       expect(fs.readFileSync(historyPath, 'utf8')).toBe(corrupt);
     });
+
+    it.each(['', '   '])('should reject empty or whitespace invoiceNumber %j', (invoiceNumber) => {
+      expect(() => addHistoryEntry(tempDir, { ...sampleEntry, invoiceNumber })).toThrow(/invoiceNumber/);
+      expect(fs.existsSync(path.join(tempDir, 'history.json'))).toBe(false);
+    });
   });
 
   describe('getLastInvoice', () => {

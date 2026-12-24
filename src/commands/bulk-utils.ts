@@ -1,7 +1,7 @@
 /**
  * Bulk invoice configuration types and utilities
  */
-import { getClientInfo, getLastInvoice } from '../lib/index.js';
+import { getClientInfo, loadHistoryStrict } from '../lib/index.js';
 
 export interface BulkInvoice {
   client: string;
@@ -202,7 +202,13 @@ export function resolveQuantityFromHistory(
     return { error: `Client "${invoice.client}" not found` };
   }
 
-  const lastInvoice = getLastInvoice(clientInfo.directory);
+  let history;
+  try {
+    history = loadHistoryStrict(clientInfo.directory);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : `Invalid history.json for "${invoice.client}"` };
+  }
+  const lastInvoice = history.invoices[history.invoices.length - 1];
   if (!lastInvoice) {
     return { error: `No previous invoice found for "${invoice.client}". Please specify amount.` };
   }

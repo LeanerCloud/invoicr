@@ -52,4 +52,36 @@ describe('invoicr --dry-run preview layout', () => {
     const files = fs.readdirSync(clientDir);
     expect(files).toEqual(['customer_data.json']);
   });
+
+  it('prints month, hours, Subtotal, and Tax (0%) for hourly billing', () => {
+    const { tempDir, clientDir } = makeWorkspace('hourly', 120);
+    const result = spawnSync('node', [distPath, 'acme', '10', '--month=03-2026', '--dry-run'], {
+      cwd: tempDir,
+      encoding: 'utf8'
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Consulting Services, March 2026');
+    expect(result.stdout).toContain('10 hour(s)');
+    expect(result.stdout).toContain('Subtotal:');
+    expect(result.stdout).toContain('Tax (0%):');
+    expect(result.stdout).toContain('Total Amount:');
+
+    expect(fs.readdirSync(clientDir)).toEqual(['customer_data.json']);
+  });
+
+  it('fails loudly on corrupt history.json with --previous-amount', () => {
+    const { tempDir, clientDir } = makeWorkspace('fixed', 1000);
+    const historyPath = path.join(clientDir, 'history.json');
+    fs.writeFileSync(historyPath, '{not valid json');
+
+    const result = spawnSync('node', [distPath, 'acme', '--previous-amount'], {
+      cwd: tempDir,
+      encoding: 'utf8'
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Invalid history\.json/);
+    expect(fs.readFileSync(historyPath, 'utf8')).toBe('{not valid json');
+  });
 });
