@@ -10,8 +10,11 @@ vi.mock('../src/email.js', () => ({
 }));
 
 import { sendInvoiceEmails } from '../src/lib/invoice-emailer.js';
+import { buildHistoricalInvoiceContext } from '../src/lib/invoice-builder.js';
+import { loadTranslations } from '../src/api/helpers/translations.js';
 import type { GeneratedInvoiceInfo } from '../src/lib/email-grouper.js';
 import type { ClientInfo } from '../src/lib/config-manager.js';
+import type { InvoiceHistoryEntry } from '../src/lib/history-manager.js';
 import type { Client, Provider } from '../src/types.js';
 
 const provider: Provider = {
@@ -44,15 +47,44 @@ function makeClientInfo(folder: string, client: Client): ClientInfo {
   };
 }
 
-function makeInvoice(folder: string, invoiceNumber: string): GeneratedInvoiceInfo {
+function makeInvoice(
+  folder: string,
+  invoiceNumber: string,
+  overrides: Partial<InvoiceHistoryEntry> = {}
+): GeneratedInvoiceInfo {
+  const client = makeClient(folder, `${folder}@example.com`);
+  const currency = overrides.currency ?? 'USD';
+  const totalAmount = overrides.totalAmount ?? 1000;
+  const taxRate = overrides.taxRate ?? 0;
+  const subtotal = overrides.subtotal ?? totalAmount;
+  const taxAmount = overrides.taxAmount ?? 0;
+  const entry: InvoiceHistoryEntry = {
+    invoiceNumber,
+    date: '2026-07-01',
+    month: 'June 2026',
+    quantity: 1,
+    rate: totalAmount,
+    billingType: 'fixed',
+    lineItems: [
+      { description: 'Consulting', quantity: 1, rate: subtotal, billingType: 'fixed', total: subtotal },
+    ],
+    subtotal,
+    taxRate,
+    taxAmount,
+    totalAmount,
+    currency,
+    ...overrides,
+  };
+  const context = buildHistoricalInvoiceContext(provider, client, loadTranslations('en'), entry);
   return {
     clientName: folder,
     clientDisplayName: folder,
-    invoiceNumber,
-    monthName: 'June 2026',
-    totalAmount: 1000,
-    currency: 'USD',
+    invoiceNumber: context.invoiceNumber,
+    monthName: context.monthName,
+    totalAmount: context.totalAmount,
+    currency: context.currency,
     pdfPath: `/fake/clients/${folder}/${invoiceNumber}.pdf`,
+    context,
   };
 }
 
@@ -86,11 +118,80 @@ describe('sendInvoiceEmails', () => {
 
   it('uses the currency the invoice was billed in, not the current client config', () => {
     const clients = [makeClientInfo('a', makeClient('Client A', 'a@example.com'))];
-    const invoice = { ...makeInvoice('a', 'A-1'), currency: 'EUR' };
+    const invoice = makeInvoice('a', 'A-1', { currency: 'EUR' });
 
     sendInvoiceEmails([invoice], provider, clients);
 
     expect(createEmail.mock.calls[0][0]).toMatchObject({ currency: 'EUR', invoiceNumber: 'A-1' });
+  });
+
+  it('passes exact historical breakdown and conversion note to createEmail', () => {
+    const currentClient = {
+      ...makeClient('Client A', 'a@example.com'),
+      taxRate: 0.07,
+      service: { description: 'New Service', billingType: 'hourly' as const, rate: 999, currency: 'USD' as const },
+    };
+    const clients = [makeClientInfo('a', currentClient)];
+    const conversion = { rate: 0.9, date: '2024-03-15', note: 'Converted: 2000.00 USD = 1800.00 EUR' };
+    const lineItems = [
+      { description: 'Historical Work', quantity: 10, rate: 180, billingType: 'hourly' as const, total: 1800 },
+    ];
+    const entry: InvoiceHistoryEntry = {
+      invoiceNumber: 'A-42',
+      date: '2024-03-31',
+      month: 'March 2024',
+      quantity: 10,
+      rate: 180,
+      billingType: 'hourly',
+      lineItems,
+      subtotal: 1800,
+      taxRate: 0.19,
+      taxAmount: 342,
+      totalAmount: 2142,
+      currency: 'EUR',
+      conversion,
+    };
+    const context = buildHistoricalInvoiceContext(provider, currentClient, loadTranslations('en'), entry);
+    const invoice: GeneratedInvoiceInfo = {
+      clientName: 'a',
+      clientDisplayName: 'Client A',
+      invoiceNumber: context.invoiceNumber,
+      monthName: context.monthName,
+      totalAmount: context.totalAmount,
+      currency: context.currency,
+      pdfPath: '/fake/clients/a/A-42.pdf',
+      context,
+    };
+
+    const result = sendInvoiceEmails([invoice], provider, clients);
+
+    expect(result).toMatchObject({ emailSuccess: 1, emailError: 0 });
+    expect(createEmail).toHaveBeenCalledTimes(1);
+    expect(createEmail.mock.calls[0][0]).toMatchObject({
+      invoiceNumber: 'A-42',
+      servicePeriod: 'March 2024',
+      monthName: 'March 2024',
+      emailServiceDescription: 'New Service, March 2024',
+      currency: 'EUR',
+      lineItems,
+      subtotal: 1800,
+      taxRate: 0.19,
+      taxAmount: 342,
+      totalAmount: 2142,
+      conversionNote: conversion.note,
+    });
+  });
+
+  it('fails loudly without calling createEmail when context is missing', () => {
+    const clients = [makeClientInfo('a', makeClient('Client A', 'a@example.com'))];
+    const invoice = makeInvoice('a', 'A-1');
+    delete invoice.context;
+
+    const result = sendInvoiceEmails([invoice], provider, clients);
+
+    expect(createEmail).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ emailSuccess: 0, emailError: 1 });
+    expect(result.groups[0]).toMatchObject({ mode: 'single', success: false });
   });
 
   it('records a failure when a single email draft cannot be created', () => {
